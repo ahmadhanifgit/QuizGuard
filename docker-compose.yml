@@ -1,0 +1,19 @@
+services:
+  db:
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    environment:
+      POSTGRES_USER: quizguard
+      POSTGRES_DB: quizguard
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Generate backend/.env first}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - quizguard_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "quizguard"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  quizguard_data:

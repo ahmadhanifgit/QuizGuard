@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+build/
+.dart_tool/
+*.log
+*.pem
+*.key
+private_storage/
+.idea/
