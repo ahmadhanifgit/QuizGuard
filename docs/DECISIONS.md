@@ -34,3 +34,54 @@ validated IDs, check role and origin before sending, and disable redirects. Pres
 the existing secure storage key format. Participant support stops at the credential
 type and authorization policy until joining exists. Use a test-only deterministic
 pytest fixture to keep this phase independent of a real provider and output schema.
+
+## M1-P1
+
+Use raw PDF and UTF-8 request bodies to bound incoming bytes without multipart
+spooling. Never derive storage paths from user filenames. Store ordered segments
+and UUIDs in PostgreSQL JSON. Only completed extraction states are persisted.
+Keep the five-document limit per quiz, with enforcement at future selection.
+Only Gemini may be used for live AI with a server-side GEMINI_API_KEY.
+Lecture ingestion requires no provider, key or model.
+
+## M1-P2
+
+The library saves one ordered selection per workspace. Last successful
+replacement wins. The workspace row serializes writes. Immutable lecture JSON
+retains original page numbers and segment UUIDs. A restrictive document foreign
+key protects saved selections even when the API is bypassed. Remove file bytes
+only after a successful database commit. A crash between commit and unlink
+can leave a private orphan.
+
+M2-P1 integration gate: validate_sources must run inside quiz create/update
+transactions with the authenticated workspace. Persist separate QuizSources
+references to the original documents with ON DELETE RESTRICT, keeping source
+order and stable segment IDs independent of later library changes. Verify on
+PostgreSQL that after clearing the workspace selection both active and finalized
+quiz references still block removal (409), preserve files and segment IDs, and
+survive concurrent deletion attempts. No quiz tables exist in M1-P2.
+
+## M2 implementation decisions (2026-12-19)
+
+Store immutable segment snapshots in quiz_sources with restrictive source
+FKs. Preserve order in config.document_ids. PostgreSQL serializes writes
+by quiz row. Question JSON and normalized options/rubrics are replaced in
+one transaction. Position identifies options within a frozen question.
+Draft question IDs may change until finalization.
+
+Round each marginal count half up. Round MCQ count times theory count
+divided by total half up for their intersection. Subtract from each margin
+and fill the last cell by subtraction. Divide marks evenly and give the
+first remainder slots one extra. Rotate selected sources and mixed levels
+in order. If there are fewer questions than sources some will not be used.
+Manual changes preserve percentages when rounding still matches. Otherwise
+use the nearest whole percentage and request confirmation. The joint
+matrix guides generation, while manual edits enforce the two margins.
+
+The backend uses one OpenAI structured output adapter and injected test
+fixtures. Limit input lecture text to 32000 UTF-8 bytes, output to 12000
+completion tokens per call and HTTP inactivity to 30 seconds. One planning
+call and up to three question calls. Persist operation metadata before
+network I/O. Reject stale results after a concurrent save. Structural
+validation cannot certify grounding or correctness. Teacher review is
+required. No live provider call made.

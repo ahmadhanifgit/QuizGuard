@@ -1,3 +1,6 @@
+import 'library.dart';
+import 'lecture.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'core/api.dart';
@@ -90,7 +93,32 @@ class _TeacherPageState extends State<TeacherPage> {
                           textAlign: TextAlign.center,
                         ),
                         const SizedBox(height: 12),
-                        const Text('This workspace is empty.'),
+                        FilledButton.icon(
+                          icon: const Icon(Icons.library_books_outlined),
+                          label: const Text('Material library'),
+                          onPressed: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => LibraryPage(
+                                widget.sessions,
+                                snapshot.data!.id,
+                              ),
+                            ),
+                          ),
+                        ),
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.upload_file),
+                          label: const Text('Add lecture'),
+                          onPressed: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => LecturePage(
+                                widget.sessions,
+                                snapshot.data!.id,
+                              ),
+                            ),
+                          ),
+                        ),
                       ],
                       const SizedBox(height: 20),
                       const Text(

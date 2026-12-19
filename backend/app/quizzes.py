@@ -1,0 +1,258 @@
+import json
+from typing import Literal
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import text
+
+from .library import validate_sources, lock_workspace
+from .lectures import Owner
+from .workspaces import Database
+
+router = APIRouter(prefix="/api/v1/quizzes")
+
+
+class Config(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=150)
+    instructions: str = Field(default="", max_length=2000)
+    custom: str = Field(default="", max_length=1000)
+    count: int = Field(strict=True, ge=1, le=30)
+    marks: int = Field(strict=True, ge=1, le=3000)
+    minutes: int = Field(strict=True, ge=1, le=120)
+    difficulty: Literal["Easy", "Medium", "Hard", "Mixed"]
+    mcq: int = Field(strict=True, ge=0, le=100)
+    theory: int = Field(strict=True, ge=0, le=100)
+    document_ids: list[UUID]
+
+    @model_validator(mode="after")
+    def budget(self):
+        if self.marks < self.count:
+            raise ValueError("marks")
+        return self
+
+
+def quotas(c):
+    n = c["count"]
+    m, t = [(n * c[k] + 50) // 100 for k in ("mcq", "theory")]
+    both = (2*m*t+n)//(2*n)
+    return [both, m-both, t-both, n-m-t+both]
+
+
+def run(db, sql, **args):
+    return db.execute(text(sql), args)
+
+
+def owned(db, owner, qid, edit=False):
+    row = run(db, """SELECT id,config,status,version,assessment_id FROM quizzes
+        WHERE id=:q AND workspace_id=:w FOR UPDATE""", q=qid, w=owner.id).mappings().first()
+    if not row:
+        raise HTTPException(404)
+    if edit and row.status != "DRAFT":
+        raise HTTPException(409)
+    return dict(row)
+
+
+def view(db, owner, qid):
+    row = owned(db, owner, qid)
+    row["quotas"] = quotas(row["config"])
+    row["questions"] = list(run(db, "SELECT data FROM questions WHERE quiz_id=:q ORDER BY position", q=qid).scalars())
+    return row
+
+
+@router.get("")
+def index(db: Database, owner: Owner):
+    return {"items": run(db, """SELECT id,config->>'title' AS title,status FROM quizzes
+        WHERE workspace_id=:w ORDER BY created_at DESC""", w=owner.id).mappings().all()}
+
+
+@router.get("/{qid}")
+def read(qid: UUID, db: Database, owner: Owner):
+    return view(db, owner, qid)
+
+
+@router.post("", status_code=201)
+def create(c: Config, db: Database, owner: Owner):
+    return save(db, owner, uuid4(), c, True)
+
+
+@router.put("/{qid}")
+def update(qid: UUID, c: Config, db: Database, owner: Owner):
+    return save(db, owner, qid, c, False)
+
+
+def save(db, owner, qid, c, new):
+    lock_workspace(db, owner)
+    docs = validate_sources(db, owner.id, c.document_ids)
+    if new:
+        run(db, "INSERT INTO quizzes(id, workspace_id, config) VALUES(:q,:w,cast(:c as jsonb))",
+            q=qid, w=owner.id, c=c.model_dump_json())
+    else:
+        owned(db, owner, qid, True)
+        if view(db, owner, qid)["questions"]:
+            raise HTTPException(409)
+        run(db, "UPDATE quizzes SET config=cast(:c as jsonb), version=version+1 WHERE id=:q",
+            q=qid, c=c.model_dump_json())
+        run(db, "DELETE FROM quiz_sources WHERE quiz_id=:q", q=qid)
+    for doc in docs:
+        run(db, "INSERT INTO quiz_sources VALUES(:q,:d,cast(:s as jsonb))",
+            q=qid, d=doc.id, s=json.dumps(doc.segments))
+    result = view(db, owner, qid)
+    db.commit()
+    return result
+
+from fastapi.responses import JSONResponse
+from . import assessment as ai
+
+
+def problem(*issues, status=422):
+    return JSONResponse({"issues":issues},status_code=status)
+
+
+def store_questions(db,qid,rows):
+    run(db,"DELETE FROM questions WHERE quiz_id=:q",q=qid)
+    for i,r in enumerate(rows):
+        key = uuid4()
+        run(db,"INSERT INTO questions VALUES(:k,:q,:i,cast(:r as jsonb))",
+            k=key,q=qid,i=i,r=json.dumps(r))
+        for j,label in enumerate(r["options"]):
+            run(db,"INSERT INTO question_options VALUES(:k,:j,:l,:b)",k=key,j=j,l=label,b=j==r["correct"])
+        for j,item in enumerate(r["rubric"]):
+            run(db,"INSERT INTO grading_rubrics VALUES(:k,:j,:criterion,:points)",k=key,j=j,**item)
+    run(db,"UPDATE quizzes SET version=version+1 WHERE id=:q",q=qid)
+
+
+class Operation(BaseModel):
+    operation_id: UUID
+    version: int
+
+
+@router.post("/{qid}/generate")
+def generate(qid: UUID, op: Operation, db: Database, owner: Owner):
+    lock_workspace(db,owner)
+    row = owned(db,owner,qid,True)
+    args = dict(q=qid,o=op.operation_id)
+    run(db,"""UPDATE quiz_operations SET status='FAILED',issues='["Operation expired. Retry."]'
+        WHERE quiz_id=:q AND status='RUNNING' AND created_at<now()-interval '5 minutes'""",q=qid)
+    old = run(db,"SELECT * FROM quiz_operations WHERE quiz_id=:q AND operation_id=:o",**args).first()
+    if old:
+        db.commit()
+        if old.status=="DONE":
+            return view(db,owner,qid)
+        return problem(*(old.issues or ["Still generating. Retry this operation shortly."]),
+                       status=409 if not old.issues else 422)
+    if row["version"]!=op.version or view(db,owner,qid)["questions"]:
+        raise HTTPException(409)
+    if run(db,"SELECT 1 FROM quiz_operations WHERE quiz_id=:q AND status='RUNNING'",q=qid).first():
+        return problem("Generation in progress. Reopen the draft shortly.",status=409)
+    if run(db,"""SELECT count(*) FROM quiz_operations o JOIN quizzes q ON q.id=o.quiz_id
+        WHERE q.workspace_id=:w AND o.created_at>now()-interval '1 minute'""",w=owner.id).scalar()>=3:
+        raise HTTPException(429)
+    c = row["config"]
+    sources = {str(d):"\n".join(s["text"] for s in snapshot) for d,snapshot in run(db,
+        "SELECT document_id,snapshot FROM quiz_sources WHERE quiz_id=:q",q=qid)}
+    run(db,"""INSERT INTO quiz_operations(quiz_id,operation_id,model,prompt_version,status)
+        VALUES(:q,:o,:m,1,'RUNNING')""",m=ai.MODEL,**args)
+    db.commit()
+    try:
+        rows = ai.generate(c,quotas(c),sources)
+        issues = []
+    except ai.Issue as exc:
+        rows,issues = [],list(exc.args)
+    current = owned(db,owner,qid)
+    if current["version"]!=op.version or current["status"]!="DRAFT":
+        issues = ["Draft changed. Reopen it."]
+    if not run(db,"""UPDATE quiz_operations SET status=:s,issues=cast(:i as jsonb),generated=:n
+        WHERE quiz_id=:q AND operation_id=:o AND status='RUNNING' RETURNING operation_id""",
+        s="FAILED" if issues else "DONE",i=json.dumps(issues),n=0 if issues else len(rows),**args).first():
+        raise HTTPException(409)
+    if issues:
+        db.commit()
+        return problem(*issues)
+    store_questions(db,qid,rows)
+    result = view(db,owner,qid)
+    db.commit()
+    return result
+
+
+class Revision(BaseModel):
+    version: int
+    questions: list[dict] = Field(min_length=1,max_length=30)
+    confirm: bool = False
+
+
+def reviewed(c, questions):
+    seen, rows = set(), []
+    for i,raw in enumerate(questions):
+        try:
+            q = ai.Question.model_validate(raw)
+            if (q.kind not in ("MCQ","Subjective") or q.nature not in ("Theory","Conceptual")
+                or q.difficulty not in ("Easy","Medium","Hard") or q.source not in c["document_ids"]
+                or not 0<len(q.topic)<=150 or q.marks<1):
+                raise ValueError()
+            rows.append(ai.check(dict(raw,index=i),{},seen))
+        except (ValueError,ai.Issue) as exc:
+            reason = str(exc) if isinstance(exc,ai.Issue) else "Check type, source, topic and marks."
+            raise ai.Issue(f"Question {i+1}: {reason}") from None
+    n=len(rows)
+    updated=dict(c,count=n,marks=sum(r["marks"] for r in rows))
+    if updated["marks"]>3000:
+        raise ai.Issue("Maximum 3000 marks.")
+    for key,field,value in [("mcq","kind","MCQ"),("theory","nature","Theory")]:
+        total=sum(r[field]==value for r in rows)
+        if (n*c[key]+50)//100!=total:
+            updated[key]=(100*total+n//2)//n
+    if any(r["difficulty"]!=c["difficulty"] for r in rows):
+        updated["difficulty"]="Mixed"
+    return updated,rows
+
+
+@router.put("/{qid}/questions")
+def edit(qid: UUID, change: Revision, db: Database, owner: Owner):
+    row=owned(db,owner,qid,True)
+    if row["version"]!=change.version:
+        raise HTTPException(409)
+    try:
+        c,rows=reviewed(row["config"],change.questions)
+    except ai.Issue as exc:
+        return problem(*exc.args)
+    if c!=row["config"] and not change.confirm:
+        return {"confirm_config":c}
+    run(db,"UPDATE quizzes SET config=cast(:c as jsonb) WHERE id=:q",q=qid,c=json.dumps(c))
+    store_questions(db,qid,rows)
+    result=view(db,owner,qid)
+    db.commit()
+    return result
+
+
+class Freeze(BaseModel):
+    version: int
+
+
+@router.post("/{qid}/finalize")
+def finalize(qid: UUID, change: Freeze, db: Database, owner: Owner):
+    row=view(db,owner,qid)
+    if row["version"]!=change.version:
+        raise HTTPException(409)
+    if row["status"]=="FINALIZED":
+        return row
+    if not row["questions"]:
+        return problem("Add questions first.")
+    try:
+        c,_=reviewed(row["config"],row["questions"])
+    except ai.Issue as exc:
+        return problem(*exc.args)
+    if c!=row["config"]:
+        return problem("Confirm changes before finalizing.")
+    run(db,"UPDATE quizzes SET status='FINALIZED', assessment_id=:a WHERE id=:q",q=qid,a=uuid4())
+    result=view(db,owner,qid)
+    db.commit()
+    return result
+
+
+def student_view(row):
+    return {**{k:row["config"][k] for k in ("title","instructions","minutes","marks")},
+            "assessment_id":row["assessment_id"],
+            "questions":[{k:r[k] for k in ("index","stem","kind","options","marks")}
+                         for r in row["questions"]]}

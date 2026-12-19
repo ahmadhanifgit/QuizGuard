@@ -190,3 +190,151 @@ Analysis clean. Initial suite 14/14, final suite 15/15 after adding validation U
 coverage and rewording the storage warning. Both debug builds succeeded. Device
 checks used the first build. Flutter dependencies verified against the existing
 SDK and cache. Next M1-P1 (PDF and pasted text ingestion) NOT_STARTED pending approval.
+
+## M1-P1 / 2026-12-19
+
+M0-P3 prerequisite verified (7 PostgreSQL/backend and 15 Flutter tests passed).
+Added backend/app/lectures.py, database.py and main.py changes, migration
+0002_lecture_documents, requirements and backend/.env.example settings,
+demo_lectures.py and tests/test_lectures.py. Updated README, API_CONTRACT and
+DECISIONS. Flutter changes cover lib/lecture.dart, teacher.dart, core/api.dart,
+core/sessions.dart, test/home_test.dart, test/lecture_test.dart, pubspec and lock,
+Windows plugin registration and android/gradle.properties.
+
+From backend, completed successfully (exit 0)
+
+```powershell
+..\.venv\Scripts\python -m pip check
+..\.venv\Scripts\python -m alembic upgrade head
+..\.venv\Scripts\python -m alembic check
+..\.venv\Scripts\python -m alembic current
+..\.venv\Scripts\python -m pytest -q --tb=short
+..\.venv\Scripts\python demo_lectures.py
+```
+
+0002 at head, no drift. 10 passed, one upstream PyMuPDF ByteString deprecation
+warning. Temporary PostgreSQL databases and private test directories. Synthetic
+loopback demo received 422 broken_pdf, then recovered Orbit (page 1), Gravity
+(page 2) and Momentum (paste) after a full Uvicorn process restart.
+
+From apps/flutter_app, final successful commands (exit 0)
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\windows_plugins.ps1
+flutter pub get --enforce-lockfile
+dart format lib test
+dart fix --apply --code=curly_braces_in_flow_control_structures
+flutter analyze --no-pub
+flutter test --no-pub --reporter expanded
+flutter build apk --no-pub --debug --target-platform android-x64 --dart-define=API_BASE_URL=http://10.0.2.2:8012
+```
+
+16 passed including simulated file picker, page previews, pasted preview
+and error clearing. Initial widget runs failed (exit 1) on Windows fixture path
+then button rebuild timing. Corrected both. Two analysis lints resolved.
+Initial Android builds with and without pub failed (exit 1) on Kotlin incremental
+cache writes. Project Gradle property disables incremental Kotlin compilation.
+No AI calls. No OCR, library, selection, deletion, Office files or topic analysis.
+PDF parser runs locally in process. No public deployment or physical phone test.
+Next M1-P2 pending explicit approval.
+
+**M1-P1 DONE**. Android 11 read-only JurisMindEval30 emulator, port 5572.
+After boot, adb install -r succeeded. Started the local server on port 8012
+and opened Teacher Mode > Add lecture. Used adb push for a generated
+1117-byte two-page PDF and an 11-byte broken fixture. Android DocumentsUI
+required keyboard focus and Enter during automation. UI Automator confirmed
+the broken file guidance, then Ready with Page 1 Orbit and Page 2 Gravity,
+then Pasted notes (8 bytes), Ready, Notes, Momentum. Stopped emulator and
+server. Synthetic DB records and successful PDFs remain locally. git diff
+--check exited 0. M1-P2 not started.
+
+## M1-P2 / DONE
+
+Prerequisite M1-P1 verified against code, migration 0002, 10 backend and 16
+Flutter tests. Implemented ordered workspace selection, library, previews,
+failed/empty warnings and confirmed unused-document deletion. Changes in
+backend/app/{library,database,main}.py, migrations/versions/0003_lecture_selection.py,
+tests/test_lectures.py, demo_lectures.py, apps/flutter_app/lib/{library,teacher}.dart,
+lib/core/{api,sessions}.dart, test/library_test.dart, README and docs
+API_CONTRACT, DECISIONS, PROGRESS. No new dependencies or credentials.
+
+Final commands from backend (exit 0)
+
+```powershell
+..\.venv\Scripts\python -m alembic upgrade head
+..\.venv\Scripts\python -m alembic check
+..\.venv\Scripts\python -m alembic current
+..\.venv\Scripts\python -m pytest -q --tb=short
+..\.venv\Scripts\python demo_lectures.py
+```
+
+0003 at head, no drift. 12/12 passed against PostgreSQL with temporary storage,
+one PyMuPDF deprecation warning. Tests cover failed/empty input, limits,
+duplicates, ownership, reconnect, order, stable IDs, replacement, clear, 409
+and actual PDF cleanup. First demo exited 1 on a Windows connection reset.
+Startup health probe now handles transient read resets. Repeat demo showed
+two selected previews after restart, failed selection rejected, selected
+deletion protected, unused draft removed. Local synthetic records retained.
+
+From apps/flutter_app (final exit 0)
+
+```powershell
+dart format lib test
+flutter test --no-pub -r expanded
+flutter analyze --no-pub
+flutter build apk --no-pub --debug --target-platform android-x64 --dart-define=API_BASE_URL=http://10.0.2.2:8012
+adb -s emulator-5572 install -r build/app/outputs/flutter-apk/app-debug.apk
+adb -s emulator-5572 shell am start -n edu.quizguard.quizguard/.MainActivity
+```
+
+17/17 passed including simulated library interactions. Initial analysis exit 1
+for a missing pair of braces, fixed and clean on rerun. Android 11 read-only
+JurisMindEval30 with live loopback backend at 8012. Used Android picker and
+pasted notes. UI Automator confirmed 2 of 5 after refresh, PDF #1 Orbit and
+Gravity, notes #2 Momentum. Removed separate five-byte Draft via confirmation.
+Both selections remained, damaged PDF unavailable. No physical device or AI calls.
+git diff --check passed. Only selected references protected today. No quiz
+schema yet. Required QuizSources restrictive FK and active/finalized tests
+documented in DECISIONS for M2-P1, pending approval. No further phase started.
+
+## M2 checkpoints, 2026-12-19
+
+User authorized consecutive execution of P1 through P4 with phase tests.
+M1-P2 was complete. Existing workspace edits preserved.
+
+- M2-P1 DONE. Migration 0004_quizzes, backend/app/{quizzes,main}.py,
+  Flutter lib/{library,quiz,core/api}.dart. Config, source snapshots,
+  access control and exact quotas. Initial p1 filter 1 passed. Flutter
+  test/quiz_test.dart initial quota test 1 passed. Final regression also
+  tested simultaneous PDF deletion after deselection in both quiz states.
+- M2-P2 DONE for fixture acceptance. backend/app/assessment.py and
+  backend/.env.example. Initial p2 filter 1 passed. No live credentials.
+- M2-P3 IN_PROGRESS. Generation, repairs, operation deduplication and
+  retry UI implemented. Initial p3 filter 9 passed. Added timeout and
+  quota recovery coverage. Live synthetic generation required before demo.
+- M2-P4 IN_PROGRESS pending live workflow verification. Editor, private
+  projection, permanent finalization and backend/app/limits.py no-store.
+  Initial p4 filter 1 passed. Manual add/delete and Flutter key editing
+  through confirmation passed with fixtures.
+- M1-P3, M1-P4 and M2-P5 DEFERRED until core workflow passes.
+
+Backend commands from backend (exit 0). Ran the first command separately
+for p1, p2, p3 and p4 in tests/test_quiz.py.
+
+    ..\.venv\Scripts\python -m pytest -q tests/test_quiz.py --tb=short -k p1
+    ..\.venv\Scripts\python -m pytest -q --tb=short
+    ..\.venv\Scripts\python -m alembic upgrade head
+    ..\.venv\Scripts\python -m alembic current
+
+28 passed, 0 failed, PyMuPDF ByteString deprecation warning. Local head
+0004_quizzes. Flutter commands from apps/flutter_app (final exit 0)
+
+    flutter test --no-pub test/quiz_test.dart -r expanded
+    flutter test --no-pub -r expanded
+    flutter analyze --no-pub
+
+19 passed, 0 failed. Initial widget test timed out during confirmation,
+fixed progress animation. Analysis initially failed brace lint, fixed.
+No connected device in adb devices. Android manual walkthrough and live
+OpenAI checks pending. See README for steps and API_CONTRACT for payloads.
+Next verify synthetic live generation and teacher review before M3-P1.

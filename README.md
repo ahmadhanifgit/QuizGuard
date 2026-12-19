@@ -117,3 +117,67 @@ See [progress](docs/PROGRESS.md) and [decisions](docs/DECISIONS.md).
 
 
 
+
+## Lecture ingestion (M1-P1)
+
+With the existing local PostgreSQL service and backend environment configured,
+run from backend in PowerShell
+
+```powershell
+..\.venv\Scripts\python -m pip install -r requirements.txt
+..\.venv\Scripts\python -m alembic upgrade head
+..\.venv\Scripts\python -m pytest -q
+..\.venv\Scripts\python demo_lectures.py
+..\.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8012
+```
+
+The demo starts two successive loopback processes on port 18092 and leaves
+a synthetic workspace with two ready documents and one failed record.
+Use the Flutter setup above with API_BASE_URL=http://10.0.2.2:8012.
+Open Teacher Mode, Add lecture. Upload a two-page text PDF, check both
+page labels, then paste notes and save. Try a corrupt PDF to see an error.
+No AI credentials are needed. Future live AI calls are Gemini-only, server-side.
+
+Keep backend/private_storage outside web roots and restrict OS access to
+the server account. Back it up with PostgreSQL. See backend/.env.example for
+byte, page and character limits. Flutter caps uploads at 10 MiB even if the
+server allows more. The five-document setting is reserved for future quiz
+selection. No OCR. Use only trusted synthetic fixtures on the private demo
+network. PDF parsing runs in-process without a separate resource sandbox.
+
+## Material library (M1-P2)
+
+Apply migration 0003 with the same backend commands above. The updated
+demo_lectures.py also selects the PDF and pasted notes, reopens both, checks
+that failed input and deletion of selected material are refused, then removes
+a separate unused draft. Use the default LECTURE_MAX_PER_QUIZ=5 for the demo.
+
+In Teacher Mode open Material library. Add two lectures and a broken PDF.
+Return from Add lecture to refresh. Check two ready rows, tap each title for
+its preview and reopen the library to check the saved order. Failed items
+show a warning and cannot be selected. Deselect an unused row before choosing
+its trash icon and confirming removal. Clearing the last checkbox clears the
+saved selection.
+
+## Teacher quizzes (M2-P1 through P4)
+
+From backend run `..\.venv\Scripts\python -m alembic upgrade head` and
+restart the API. For live generation set OPENAI_API_KEY in backend/.env
+and optionally OPENAI_MODEL (default gpt-4o-mini). Keep this file private.
+Generation sends the saved configuration and lecture text to OpenAI and
+may incur charges. Only use authorized synthetic material for the demo.
+
+1. Select ready lectures in Material library and tap Quizzes in the toolbar.
+2. Save a draft. Reopen existing drafts from the same screen. Save any
+   configuration changes before generating. Select sources before creation.
+3. Generate from saved settings or add questions manually without a key.
+   If the server requests narrower material, start a draft with less text.
+4. Check every answer against the lecture. MCQ choices are numbered from 1
+   in the editor. For short answers supply criteria totaling the marks.
+5. Save questions and approve any changed totals or mix. Save and finalize
+   also saves edits before requesting permanent confirmation. Reopen the
+   finalized version to see its assessment ID. Rooms are outside this build.
+
+A referenced lecture cannot be deleted even after clearing the selection.
+Draft removal and targeted regeneration are unavailable. Unsaved edits
+are lost when leaving the screen.

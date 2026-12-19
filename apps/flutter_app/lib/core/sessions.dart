@@ -18,6 +18,25 @@ class TeacherSessions {
   Future<void> save(String value) => storage.write(key: key, value: value);
   Future<void> reset() => storage.delete(key: key);
 
+  Future<Json> ingest(
+    String workspaceId,
+    List<int> bytes, {
+    String? filename,
+  }) async {
+    return api.ingest(await credential(workspaceId), bytes, filename: filename);
+  }
+
+  Future<TeacherCredential> credential(String workspaceId) async {
+    final saved = await read();
+    if (saved == null) throw ApiFailure.storage;
+    final teacher = TeacherCredential.fromJson(
+      api.origin,
+      jsonDecode(saved) as Json,
+    );
+    if (teacher.workspaceId != workspaceId) throw ApiFailure.denied;
+    return teacher;
+  }
+
   Future<Workspace> open() async {
     try {
       final saved = await read();

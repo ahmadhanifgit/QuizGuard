@@ -97,7 +97,7 @@ void main() {
 
     await tap('Teacher Mode');
     expect(sessions.fake.created, 1);
-    expect(find.text("This workspace is empty."), findsOneWidget);
+    expect(find.text("Add lecture"), findsOneWidget);
     expect(find.textContaining('x' * 43), findsNothing);
     await tester.pageBack();
     await tester.pumpAndSettle();
@@ -110,7 +110,7 @@ void main() {
     await tap('Reset and start a new workspace');
     await tap('Cancel');
     expect(sessions.fake.created, 1);
-    expect(find.text("This workspace is empty."), findsOneWidget);
+    expect(find.text("Add lecture"), findsOneWidget);
     await tap('Reset and start a new workspace');
     await tap('Forget workspace');
     expect(sessions.fake.created, 2);

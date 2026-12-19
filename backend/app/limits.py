@@ -40,4 +40,7 @@ class WorkspaceLimits:
                     return error(413, "body_too_large")
             if size or request.query_params:
                 return error(422, "invalid_request")
-        return await call_next(request)
+        response = await call_next(request)
+        if request.url.path.startswith("/api/v1/quizzes"):
+            response.headers["Cache-Control"] = "no-store"
+        return response

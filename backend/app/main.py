@@ -29,7 +29,7 @@ app.middleware("http")(limits)
 @app.exception_handler(HTTPException)
 async def http_error(request: Request, exc: HTTPException):
     code = exc.detail if exc.status_code in (401, 403) else {
-        404: "not_found", 405: "method_not_allowed"
+        409: "lecture_in_use", 422: "invalid_request", 413: "body_too_large", 404: "not_found", 405: "method_not_allowed"
     }.get(exc.status_code, "request_failed")
     return error(exc.status_code, code, exc.headers)
 
@@ -42,3 +42,12 @@ async def invalid_request(request: Request, exc: RequestValidationError):
 @app.exception_handler(SQLAlchemyError)
 async def database_error(request: Request, exc: SQLAlchemyError):
     return error(503, "database_unavailable")
+
+from .library import router as library_router
+from .lectures import router as lectures_router
+
+app.include_router(library_router)
+app.include_router(lectures_router)
+
+from .quizzes import router as quiz_router
+app.include_router(quiz_router)
