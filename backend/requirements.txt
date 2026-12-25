@@ -33,3 +33,9 @@ typing_extensions==4.16.0
 tzdata==2026.6
 uvicorn==0.58.0
 PyMuPDF==1.28.2
+python-pptx==1.0.2
+python-docx==1.2.0
+defusedxml==0.7.1
+lxml==6.2.1
+pillow==13.0.0
+XlsxWriter==3.3.7

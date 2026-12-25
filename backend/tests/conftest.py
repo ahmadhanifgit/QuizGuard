@@ -7,7 +7,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import Session
 
-from app.database import database_url, engine, session
+from app.database import database_url, session
+
+engine = create_engine(database_url("quizguard"), hide_parameters=True)
 from app.main import app, limits
 
 

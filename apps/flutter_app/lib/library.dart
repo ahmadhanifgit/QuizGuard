@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'core/api.dart';
 import 'core/sessions.dart';
 import 'lecture.dart';
+import 'topics.dart';
 
 class MaterialItem {
   MaterialItem(Json data)
@@ -16,7 +17,11 @@ class MaterialItem {
         'encrypted_pdf' => 'Encrypted PDF. Upload an unlocked copy.',
         'lecture_too_long' => 'Split this lecture into smaller files.',
         'broken_pdf' => 'Damaged PDF. Export a new copy.',
-        _ => 'No readable text. Paste notes or upload a searchable PDF.',
+        'broken_pptx' => 'Damaged PPTX. Export a new presentation.',
+        'broken_docx' => 'Damaged DOCX. Export a new document.',
+        'empty_pptx' => 'No slide text. Paste the lecture notes.',
+        'empty_docx' => 'No paragraph text. Paste the lecture notes.',
+        _ => 'No readable text. Paste notes or upload a text-based document.',
       };
   final String id, name, warning;
   final int bytes;
@@ -118,8 +123,23 @@ class _LibraryPageState extends State<LibraryPage> {
     await Navigator.push(
       context,
       MaterialPageRoute<void>(
-        builder: (_) => Scaffold(
-          appBar: AppBar(title: Text(item.name)),
+        builder: (previewContext) => Scaffold(
+          appBar: AppBar(
+            title: Text(item.name),
+            actions: [
+              if (item.ready && parts.isNotEmpty)
+                TextButton(
+                  onPressed: () => Navigator.push(
+                    previewContext,
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          TopicsPage(api, teacher, item.id, item.name, parts),
+                    ),
+                  ),
+                  child: const Text('Topics'),
+                ),
+            ],
+          ),
           body: !item.ready || parts.isEmpty
               ? Padding(
                   padding: const EdgeInsets.all(24),
@@ -135,9 +155,7 @@ class _LibraryPageState extends State<LibraryPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          part['page'] == null
-                              ? 'Notes'
-                              : 'Page ${part["page"]}',
+                          sourceLabel(part),
                           style: Theme.of(ctx).textTheme.titleMedium,
                         ),
                         const SizedBox(height: 8),
@@ -202,9 +220,7 @@ class _LibraryPageState extends State<LibraryPage> {
           child: items.isEmpty
               ? Center(
                   child: Text(
-                    busy || error != null
-                        ? ''
-                        : 'No lectures yet. Add a PDF or paste notes.',
+                    busy || error != null ? '' : 'No lectures yet. Add a PDF, PPTX or DOCX, or paste notes.',
                   ),
                 )
               : ListView.builder(

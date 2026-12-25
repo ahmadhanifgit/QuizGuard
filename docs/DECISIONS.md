@@ -78,10 +78,88 @@ Manual changes preserve percentages when rounding still matches. Otherwise
 use the nearest whole percentage and request confirmation. The joint
 matrix guides generation, while manual edits enforce the two margins.
 
-The backend uses one OpenAI structured output adapter and injected test
+The backend uses one Gemini structured output adapter and injected test
 fixtures. Limit input lecture text to 32000 UTF-8 bytes, output to 12000
 completion tokens per call and HTTP inactivity to 30 seconds. One planning
 call and up to three question calls. Persist operation metadata before
 network I/O. Reject stale results after a concurrent save. Structural
 validation cannot certify grounding or correctness. Teacher review is
 required. No live provider call made.
+
+## M3-P1 room defaults
+
+Eight random characters without ambiguous 0/O and 1/I, unique in PostgreSQL.
+Waiting invitations expire after 24 hours. Allow 120 joins or guesses per IP
+per fixed minute per process to accommodate a classroom sharing one address.
+Serialize joins under the room row lock. Compare rolls after NFKC, case folding
+and whitespace removal. Keep only token digests on the server. Store participant
+credentials separately by origin, room and participant in Flutter secure storage.
+
+## M3-P2 lobby
+
+PostgreSQL row locks serialize transitions with admissions. Use database
+time after lock acquisition. The first state request after the deadline
+persists closure at the deadline. Waiting expiry works the same way.
+Poll three seconds after each completed request. A participant poll updates
+last_seen_at. More than 15 seconds of silence means DISCONNECTED until the
+next successful poll. This indicates missing polls only and carries no penalty.
+Keep JOINED until real attempt records exist. M4 must check the deadline on
+attempt operations even when nobody polls.
+
+## M1-P3 Office sources
+
+Keep segment UUIDs and nullable page unchanged. Add a one-based slide or
+paragraph only for the corresponding format. Count Word body paragraphs in
+XML order, including table cells. Skip blank text after numbering. Preserve
+segments in existing quiz snapshots. To bound archive processing independently
+of upload size, cap expanded packages at 50 MiB and 3,000 entries. Limit Word
+to 5,000 paragraphs and reuse the PDF page limit for slides.
+
+## M1-P4 topic analysis
+
+Analyze immutable documents individually. Limit the sum of text and segment
+IDs to 32,000 UTF-8 bytes and analysis POSTs to six per IP per fixed minute
+per process. Require 1-20 unique titles with 1-8 distinct valid references
+each. Retry malformed responses once. Never retry quota or transport failures
+automatically. Release the database lock during inference and recheck before
+writing. Concurrent first requests may both use quota but only the first
+stored result wins. Cache results until lecture deletion. Include all topics
+initially. Teacher selections persist separately from quiz snapshots.
+
+## M2-P5 generation controls
+
+Persist selected topic IDs on successful generation. Cycle through selected
+topics to cover each at least once. Restrict input to the union of their
+cited segments. Validate the exact topic, document and slot metadata.
+Semantic relevance and near-duplicate wording still need teacher review.
+Filtered replacement uses the original saved topic and document. Regenerate
+writes a single question with its options or rubric after rechecking version
+and draft status. Full manual revision remains a separate bulk operation.
+Use 45 seconds per replacement request after a live 30-second timeout.
+
+
+### M4 timed attempts
+
+Room row locks serialize creation, saves, teacher end and finalization.
+The database clock controls eligibility. Startup and five-second sweeps use
+SKIP LOCKED so multiple API workers can reconcile expired rooms. The
+attempt ID doubles as the receipt ID. A safe snapshot freezes display order
+at first start. Stable option UUIDs allow scoring independently of position.
+New device session keys use server origin, identity and code. Legacy tokens
+stored by room and participant UUID lack a code mapping. Unsynced edits
+remain in memory only. Broader room controls belong to M3-P3.
+
+
+### M5 incident and connection policy
+
+A hidden or paused transition qualifies once per return to resumed.
+Inactive alone can mean a temporary overlay. Event IDs persist in secure
+device storage and retry on foreground return or while the app remains
+open. Storage failure falls back to memory. An immediate kill can prevent
+logging. Timestamps reflect server receipt, including delayed delivery.
+Room locking serializes threshold decisions and submission. Last contact
+comes from the attempt, not the underlying lobby, after an attempt starts.
+The optional cutoff runs before refreshing last contact, on teacher reads
+and on startup and periodic sweeps. The earlier cutoff wins with the normal
+deadline winning ties. Neither loss of contact nor a background event
+directly changes marks. The teacher reviews signals separately.

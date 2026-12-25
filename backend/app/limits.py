@@ -19,16 +19,28 @@ class WorkspaceLimits:
         self.counts = {}
         self.window = -1
 
-    def allowed(self, host, creating):
+    def allowed(self, host, creating, limit=None):
         window = int(monotonic() // 60)
         if window != self.window:
             self.counts.clear()
             self.window = window
         key = (host, creating)
         self.counts[key] = self.counts.get(key, 0) + 1
-        return self.counts[key] <= (self.create if creating else self.read)
+        return self.counts[key] <= (limit or (self.create if creating else self.read))
 
     async def __call__(self, request: Request, call_next):
+        path = request.url.path.rstrip("/")
+        if path.startswith("/api/v1/lectures/") and path.endswith("/topics"):
+            host = request.client.host if request.client else "unknown"
+            if request.method == "POST" and not self.allowed(host, "topics", 6):
+                return error(429, "rate_limited", {"Retry-After": "60"})
+            response = await call_next(request)
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        if request.url.path.rstrip("/") == "/api/v1/rooms/join":
+            host = request.client.host if request.client else "unknown"
+            if not self.allowed(host, "join", 120):
+                return error(429, "rate_limited", {"Retry-After": "60"})
         if request.url.path.startswith("/api/v1/teacher-workspaces"):
             host = request.client.host if request.client else "unknown"
             if not self.allowed(host, request.method == "POST"):
@@ -41,6 +53,6 @@ class WorkspaceLimits:
             if size or request.query_params:
                 return error(422, "invalid_request")
         response = await call_next(request)
-        if request.url.path.startswith("/api/v1/quizzes"):
+        if request.url.path.startswith(("/api/v1/quizzes", "/api/v1/rooms", "/api/v1/participant")):
             response.headers["Cache-Control"] = "no-store"
         return response

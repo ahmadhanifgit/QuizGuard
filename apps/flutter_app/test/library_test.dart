@@ -5,6 +5,36 @@ import 'package:quizguard/core/sessions.dart';
 import 'package:quizguard/library.dart';
 
 class LibraryApi extends ApiClient {
+  int calls = 0;
+  List<String>? saved;
+  @override
+  Future<Json> topics(
+    TeacherCredential teacher,
+    String id, {
+    bool analyze = false,
+    List<String>? included,
+  }) async {
+    if (analyze) {
+      calls++;
+      if (calls == 1) throw QuizIssue('Provider quota reached. Retry later.');
+      saved = ['gravity', 'motion'];
+    }
+    if (included != null) saved = included;
+    return {
+      'document_id': id,
+      'topics': [
+        if (saved != null)
+          for (final key in ['gravity', 'motion'])
+            <String, dynamic>{
+              'id': key,
+              'title': key,
+              'source_ids': [key == 'gravity' ? 'slide' : 'paragraph'],
+              'included': saved!.contains(key),
+            },
+      ],
+    };
+  }
+
   List<String> selected = [];
   final names = ['Orbit', 'Gravity', 'Broken', 'Draft'];
   @override
@@ -42,6 +72,8 @@ class LibraryApi extends ApiClient {
       'id': id,
       'segments': [
         {'id': 'segment', 'page': 2, 'text': '$id preview'},
+        {'id': 'slide', 'slide': 3, 'text': 'Deck'},
+        {'id': 'paragraph', 'paragraph': 4, 'text': 'Notes'},
       ],
     };
   }
@@ -58,6 +90,37 @@ class Sessions extends TeacherSessions {
 }
 
 void main() {
+  testWidgets('review cited sources, recover quota error and reopen choices', (
+    t,
+  ) async {
+    final api = LibraryApi();
+    await t.pumpWidget(
+      MaterialApp(home: LibraryPage(Sessions(api), 'workspace')),
+    );
+    await t.pumpAndSettle();
+    Future<void> tap(String label) async {
+      await t.tap(find.text(label).last);
+      await t.pumpAndSettle();
+    }
+
+    await tap('Orbit');
+    await tap('Topics');
+    expect(api.calls, 0);
+    await tap('Analyze topics');
+    expect(find.textContaining('quota reached'), findsOneWidget);
+    await tap('Analyze topics');
+    await tap('Slide 3');
+    expect(find.text('Deck'), findsOneWidget);
+    await tap('Close');
+    await tap('motion');
+    await tap('Save selection (1 of 2)');
+    expect(api.saved, ['gravity']);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await tap('Topics');
+    expect(find.text('Save selection (1 of 2)'), findsOneWidget);
+    expect(api.calls, 2);
+  });
   testWidgets(
     'select, reopen, preview, deselect and remove only unused material',
     (tester) async {
@@ -86,6 +149,8 @@ void main() {
         await tester.tap(find.text(name));
         await tester.pumpAndSettle();
         expect(find.text('Page 2'), findsOneWidget);
+        expect(find.text('Slide 3'), findsOneWidget);
+        expect(find.text('Paragraph 4'), findsOneWidget);
         expect(find.text('$name preview'), findsOneWidget);
         await tester.pageBack();
         await tester.pumpAndSettle();

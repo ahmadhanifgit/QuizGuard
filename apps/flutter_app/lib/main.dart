@@ -4,6 +4,8 @@ import 'core/health.dart';
 import 'core/api.dart';
 import 'core/sessions.dart';
 import 'teacher.dart';
+import 'rooms.dart';
+import 'student.dart';
 
 void main() => runApp(const QuizGuard());
 
@@ -26,20 +28,10 @@ class QuizGuard extends StatelessWidget {
     home: Home(probe: probe),
     routes: {
       '/teacher': (_) => TeacherPage(sessions ?? TeacherSessions()),
-      '/student': (_) => const ModePage('Student Mode', 'Join a quiz'),
+      '/student': (_) => cloudStudent
+          ? StudentAccess(sessions?.api ?? ApiClient())
+          : JoinPage(sessions?.api ?? ApiClient()),
     },
-  );
-}
-
-class ModePage extends StatelessWidget {
-  const ModePage(this.title, this.feature, {super.key});
-  final String title;
-  final String feature;
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(title)),
-    body: Center(child: Text('$feature is coming soon.')),
   );
 }
 

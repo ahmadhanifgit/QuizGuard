@@ -10,9 +10,13 @@ class TeacherSessions {
   late final ApiClient api = _provided ?? ApiClient();
   static const storage = FlutterSecureStorage();
 
-  // Keep the M0-P2 key and payload so existing sessions survive this upgrade.
-  String get key =>
-      'teacher_${base64Url.encode(utf8.encode(api.origin.origin))}';
+  // Keep the local workspace when switching the same USB origin to Supabase.
+  String get key {
+    const project = String.fromEnvironment('SUPABASE_URL');
+    final origin = api.origin.origin;
+    final scope = project.isEmpty ? origin : '$origin|$project';
+    return 'teacher_${base64Url.encode(utf8.encode(scope))}';
+  }
 
   Future<String?> read() => storage.read(key: key);
   Future<void> save(String value) => storage.write(key: key, value: value);

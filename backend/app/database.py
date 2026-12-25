@@ -24,15 +24,41 @@ class Workspace(Base):
     )
 
 
-def database_url(database="quizguard"):
+def database_url(database=None):
+    # Explicit database names belong to local disposable test databases.
+    if database is None and os.getenv("QUIZGUARD_DB") == "supabase":
+        fields = ("HOST", "PORT", "NAME", "USER", "PASSWORD")
+        settings = {key: os.environ["SUPABASE_DB_" + key] for key in fields}
+        if not all(settings.values()):
+            raise ValueError("Incomplete Supabase database settings")
+        return URL.create(
+            "postgresql+psycopg", username=settings["USER"],
+            password=settings["PASSWORD"], host=settings["HOST"],
+            port=int(settings["PORT"]), database=settings["NAME"],
+            query={"sslmode": "require", "connect_timeout": "10"},
+        )
     return URL.create(
         "postgresql+psycopg", username="quizguard",
         password=os.environ.get("POSTGRES_PASSWORD"), host="127.0.0.1",
-        port=55432, database=database,
+        port=55432, database=database or "quizguard",
     )
 
 
 engine = create_engine(database_url(), pool_pre_ping=True, hide_parameters=True)
+
+
+CLOUD = os.getenv("QUIZGUARD_DB") == "supabase"
+if CLOUD:
+    from sqlalchemy import event
+
+    @event.listens_for(engine, "connect")
+    def private_schema(connection, _):
+        connection.autocommit = True
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SET search_path TO quizguard")
+        finally:
+            connection.autocommit = False
 
 
 def session():

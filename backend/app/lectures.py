@@ -8,9 +8,10 @@ from uuid import UUID, uuid4
 
 import pymupdf
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from . import office
 from .database import LectureDocument as Document, Workspace
 from .limits import error
 from .workspaces import Database, owned_workspace
@@ -40,6 +41,8 @@ class Summary(BaseModel):
 class Segment(BaseModel):
     id: UUID
     page: int | None
+    slide: int | None = Field(default=None, exclude_if=lambda v: v is None)
+    paragraph: int | None = Field(default=None, exclude_if=lambda v: v is None)
     text: str
 
 
@@ -90,16 +93,16 @@ async def body(request: Request, owner: Owner):
 Payload = Annotated[bytes, Depends(body)]
 
 
-def save(db, owner, response, name, data, segments, failure=None, *, pdf=False):
+def save(db, owner, response, name, data, segments, failure=None, *, kind="text"):
     doc = Document(id=uuid4(), workspace_id=owner.id, filename=name,
-                   format="pdf" if pdf else "text", size_bytes=len(data),
+                   format=kind, size_bytes=len(data),
                    status="FAILED" if failure else "READY", error=failure,
                    segments=segments)
     created = None
     try:
-        if pdf and not failure:
+        if kind != "text" and not failure:
             ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
-            doc.storage_ref = f"{doc.id}.pdf"
+            doc.storage_ref = f"{doc.id}.{kind}"
             path = ROOT / doc.storage_ref
             with path.open("xb") as output:
                 created = path
@@ -123,15 +126,24 @@ def save(db, owner, response, name, data, segments, failure=None, *, pdf=False):
 @router.post("/upload", status_code=201, response_model=Detail)
 def upload(request: Request, response: Response, db: Database, owner: Owner, data: Payload):
     name = unquote(request.headers.get("x-filename", "")).strip()
-    if (not name.lower().endswith(".pdf") or len(name) > 200 or not name.isprintable()
-            or "/" in name or "\\" in name or request.headers.get("content-type") != "application/pdf"):
-        return error(415, "pdf_required")
+    kind = Path(name).suffix.lower().lstrip(".")
+    types = {"pdf": "application/pdf", **office.MIME}
+    if (kind not in types or len(name) > 200 or not name.isprintable()
+            or "/" in name or "\\" in name or request.headers.get("content-type") != types[kind]):
+        return error(415, "unsupported_lecture")
     if not data:
-        return error(422, "empty_pdf")
+        return error(422, f"empty_{kind}")
+    if kind in office.MIME:
+        if not data.startswith(b"PK\x03\x04"):
+            return error(415, f"{kind}_required")
+        parts, failure = office.extract(data, kind, MAX_PAGES, MAX_CHARS)
+        key = "slide" if kind == "pptx" else "paragraph"
+        segments = [{**segment(text), key: number} for number, text in parts]
+        return save(db, owner, response, name, data, segments, failure, kind=kind)
     if not data.startswith(b"%PDF-"):
         return error(415, "pdf_required")
     pages, failure = extract(data)
-    return save(db, owner, response, name, data, pages, failure, pdf=True)
+    return save(db, owner, response, name, data, pages, failure, kind="pdf")
 
 
 @router.post("/text", status_code=201, response_model=Detail)

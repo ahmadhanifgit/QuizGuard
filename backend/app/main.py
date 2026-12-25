@@ -1,3 +1,4 @@
+from .attempts import lifespan, router as attempt_router
 from typing import Literal
 
 from fastapi import FastAPI, Request
@@ -9,7 +10,7 @@ from .workspaces import router
 from .limits import WorkspaceLimits, error
 from pydantic import BaseModel
 
-app = FastAPI(title="QuizGuard AI", version="0.1.0")
+app = FastAPI(lifespan=lifespan, title="QuizGuard AI", version="0.1.0")
 
 
 class Health(BaseModel):
@@ -51,3 +52,11 @@ app.include_router(lectures_router)
 
 from .quizzes import router as quiz_router
 app.include_router(quiz_router)
+from .rooms import router as room_router
+app.include_router(room_router)
+from .lobby import router as lobby_router
+app.include_router(lobby_router)
+from .topics import router as topics_router
+app.include_router(topics_router)
+
+app.include_router(attempt_router)

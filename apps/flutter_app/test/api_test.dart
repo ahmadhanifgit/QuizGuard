@@ -23,6 +23,137 @@ void main() {
     await server.close(force: true);
   });
 
+  for (final ext in ['docx', 'pptx']) {
+    test('upload $ext MIME, filename and format errors', () async {
+      final teacher = TeacherCredential.fromJson(api.origin, created);
+      server.listen((req) async {
+        expect(req.uri.path, '/api/v1/lectures/upload');
+        expect(req.headers.contentType!.mimeType, lectureTypes[ext]);
+        expect(
+          req.headers.value('x-filename'),
+          'Unit%201.${ext.toUpperCase()}',
+        );
+        expect(await req.expand((chunk) => chunk).toList(), [1, 2]);
+        req.response.statusCode = 422;
+        req.response.write(
+          jsonEncode({
+            'error': {'code': 'broken_$ext'},
+          }),
+        );
+        await req.response.close();
+      });
+      await expectLater(
+        api.ingest(teacher, [1, 2], filename: 'Unit 1.${ext.toUpperCase()}'),
+        throwsA(ext == 'docx' ? ApiFailure.docx : ApiFailure.pptx),
+      );
+    });
+  }
+
+  test('topic requests use owner auth and explicit analysis', () async {
+    final teacher = TeacherCredential.fromJson(api.origin, created);
+    final id = record['id']!;
+    final methods = <String>[];
+    server.listen((req) async {
+      expect(req.uri.path, '/api/v1/lectures/$id/topics');
+      expect(req.uri.queryParameters['workspace_id'], teacher.workspaceId);
+      expect(
+        req.headers.value('authorization'),
+        'Bearer ${created["management_token"]}',
+      );
+      methods.add(req.method);
+      if (req.method == 'PUT') {
+        expect(jsonDecode(await utf8.decoder.bind(req).join()), {
+          'included_ids': [id],
+        });
+      }
+      if (req.method == 'POST') {
+        req.response.statusCode = 429;
+        req.response.write(
+          jsonEncode({
+            'issues': ['Quota reached'],
+          }),
+        );
+      } else {
+        req.response.write(jsonEncode({'document_id': id, 'topics': []}));
+      }
+      await req.response.close();
+    });
+    await api.topics(teacher, id);
+    await expectLater(
+      api.topics(teacher, id, analyze: true),
+      throwsA(isA<QuizIssue>()),
+    );
+    await api.topics(teacher, id, included: [id]);
+    expect(methods, ['GET', 'POST', 'PUT']);
+  });
+
+  test('lobby endpoints separate teacher and student access', () async {
+    final id = record['id']!;
+    final teacher = TeacherCredential.fromJson(api.origin, created);
+    final student = ParticipantCredential(api.origin, 'y' * 43);
+    final requests = <String>[];
+    server.listen((req) async {
+      requests.add('${req.method} ${req.uri}');
+      final studentCall = req.uri.path.contains('/participant/');
+      expect(
+        req.headers.value('authorization'),
+        'Bearer ${studentCall ? "y" * 43 : created["management_token"]}',
+      );
+      req.response.write(jsonEncode({'room_id': id, 'state': 'ACTIVE'}));
+      await req.response.close();
+    });
+    for (final action in RoomAction.values) {
+      await api.lobby(id, teacher, action);
+    }
+    await api.lobby(id, student, RoomAction.refresh);
+    await expectLater(
+      api.lobby(id, student, RoomAction.start),
+      throwsA(ApiFailure.denied),
+    );
+    expect(requests, [
+      'GET /api/v1/rooms/$id/teacher-state?workspace_id=$id',
+      'POST /api/v1/rooms/$id/start?workspace_id=$id',
+      'POST /api/v1/rooms/$id/end?workspace_id=$id',
+      'GET /api/v1/participant/room-state',
+    ]);
+  });
+
+  test('only room creation sends the teacher credential', () async {
+    final teacher = TeacherCredential.fromJson(api.origin, created);
+    server.listen((req) async {
+      final body = jsonDecode(await utf8.decoder.bind(req).join());
+      final joining = req.uri.path == '/api/v1/rooms/join';
+      expect(req.method, 'POST');
+      expect(
+        req.headers.value('authorization'),
+        joining ? null : 'Bearer ${created["management_token"]}',
+      );
+      expect(
+        req.uri.queryParameters['workspace_id'],
+        joining ? null : record['id'],
+      );
+      expect(
+        body,
+        joining
+            ? {'code': 'ABC23456', 'name': 'Sample', 'roll': '1'}
+            : {'assessment_id': 'abc'},
+      );
+      req.response.statusCode = 201;
+      req.response.write(
+        jsonEncode({
+          'room_id': record['id'],
+          if (joining) ...{
+            'participant_id': record['id'],
+            'participant_token': 'a' * 43,
+          },
+        }),
+      );
+      await req.response.close();
+    });
+    await api.createRoom(teacher, 'abc');
+    await api.joinRoom('ABC23456', 'Sample', '1');
+  });
+
   test(
     'public calls omit credentials, protected read uses only its own bearer',
     () async {

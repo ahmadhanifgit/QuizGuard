@@ -6,12 +6,18 @@ import 'package:material_ui/material_ui.dart';
 import 'core/api.dart';
 import 'core/sessions.dart';
 
-Future<XFile?> pickPdf() => openFile(
+String sourceLabel(Json part) {
+  if (part['slide'] != null) return 'Slide ${part["slide"]}';
+  if (part['paragraph'] != null) return 'Paragraph ${part["paragraph"]}';
+  return part['page'] == null ? 'Notes' : 'Page ${part["page"]}';
+}
+
+Future<XFile?> pickLecture() => openFile(
   acceptedTypeGroups: [
-    const XTypeGroup(
-      label: 'PDF',
-      extensions: ['pdf'],
-      mimeTypes: ['application/pdf'],
+    XTypeGroup(
+      label: 'Lecture documents',
+      extensions: lectureTypes.keys.toList(),
+      mimeTypes: lectureTypes.values.toList(),
     ),
   ],
 );
@@ -21,7 +27,7 @@ class LecturePage extends StatefulWidget {
     this.sessions,
     this.workspace, {
     super.key,
-    this.pick = pickPdf,
+    this.pick = pickLecture,
   });
   final TeacherSessions sessions;
   final String workspace;
@@ -43,7 +49,7 @@ class _LecturePageState extends State<LecturePage> {
     super.dispose();
   }
 
-  Future<void> submit(bool pdf) async {
+  Future<void> submit(bool upload) async {
     setState(() {
       busy = true;
       message = null;
@@ -51,8 +57,12 @@ class _LecturePageState extends State<LecturePage> {
       pages = [];
     });
     try {
-      final file = pdf ? await widget.pick() : null;
-      if (pdf && file == null) return;
+      final file = upload ? await widget.pick() : null;
+      if (upload && file == null) return;
+      if (file != null &&
+          !lectureTypes.containsKey(file.name.split('.').last.toLowerCase())) {
+        throw ApiFailure.unsupported;
+      }
       final size = file == null
           ? utf8.encode(notes.text).length
           : await file.length();
@@ -71,13 +81,10 @@ class _LecturePageState extends State<LecturePage> {
       if (result['status'] != 'READY') throw ApiFailure.invalid;
       pages = [
         for (final s in result['segments'] as List)
-          (
-            title: s['page'] == null ? 'Notes' : 'Page ${s["page"]}',
-            text: s['text'] as String,
-          ),
+          (title: sourceLabel(s), text: s['text'] as String),
       ];
       if (pages.isEmpty) throw ApiFailure.invalid;
-      if (!pdf) notes.clear();
+      if (!upload) notes.clear();
     } on ApiFailure catch (e) {
       message = e.message;
     } catch (_) {
@@ -96,7 +103,7 @@ class _LecturePageState extends State<LecturePage> {
         FilledButton.icon(
           onPressed: busy ? null : () => submit(true),
           icon: const Icon(Icons.upload_file),
-          label: const Text('Upload PDF'),
+          label: const Text('Upload PDF, PPTX or DOCX'),
         ),
         const Text(
           'Up to 10 MiB • Selectable text only',

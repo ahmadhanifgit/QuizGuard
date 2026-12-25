@@ -52,21 +52,32 @@ All paths below use /api/v1 and require workspace_id (UUID query parameter)
 and the workspace management Bearer header. No credentials in URLs.
 POST bodies are raw bytes. Authentication precedes streamed body collection.
 
-- POST /lectures/upload accepts application/pdf and X-Filename (percent-encoded
-  basename ending in .pdf, up to 200 decoded characters).
+- POST /lectures/upload requires X-Filename (percent-encoded basename, up
+  to 200 decoded characters) and matching Content-Type. Supported pairs
+  are .pdf with application/pdf, .pptx with
+  application/vnd.openxmlformats-officedocument.presentationml.presentation
+  and .docx with application/vnd.openxmlformats-officedocument.wordprocessingml.document.
 - POST /lectures/text accepts text/plain UTF-8. Leading and trailing whitespace
   is trimmed. size_bytes counts the original bytes.
 - GET /lectures returns 200 and an array of summaries, newest first.
 - GET /lectures/{document_id} returns 200 and a detail, or 404 for missing
   or other-workspace documents. Incorrect workspace credentials give 401/403.
 
-Summaries contain id, filename, format (text or pdf), size_bytes, created_at,
+Summaries contain id, filename, format (text, pdf, pptx or docx), size_bytes, created_at,
 status (READY or FAILED) and nullable error code. Details add ordered segments
-with id, page (one-based or null for notes), text. Blank pages are omitted.
+with id, page (one-based for PDF, otherwise null) and text. PPTX adds slide
+and DOCX adds paragraph, both one-based. Empty units retain their position
+in the numbering but are omitted from the response.
 POST success returns 201 and a READY detail. Processing is synchronous.
 The client displays processing during submission. No polling or automatic retries.
 
-Errors follow the workspace envelope. 413 body_too_large, 415 pdf_required
+Errors follow the workspace envelope. 415 unsupported_lecture means an invalid
+name or MIME mismatch. For Office files, 415 pptx_required or docx_required
+rejects invalid signatures. Invalid packages and missing readable text give
+422 broken_pptx, broken_docx, empty_pptx or empty_docx. Oversized extracted
+content gives 422 lecture_too_long. Parsing failures retain FAILED metadata
+without the file or partial segments. Zero-byte uploads leave no record.
+Other errors include 413 body_too_large, 415 pdf_required
 or text_required, 422 empty_pdf or invalid_text reject input before persistence.
 422 broken_pdf, encrypted_pdf, no_selectable_text and PDF lecture_too_long
 leave FAILED metadata with no file or segments. Export an unlocked, searchable PDF,
@@ -109,13 +120,24 @@ issues can include a top-level issues array of safe messages.
   (count to 3000), minutes (1-120), difficulty (Easy/Medium/Hard/Mixed),
   mcq and theory (integer percentages), document_ids (ordered UUIDs).
   Response includes id, config, status, version, assessment_id, quotas
-  and questions. Quotas order is MCQ theory, MCQ conceptual, subjective
+  and questions. Teacher details include question_ids in question order,
+  source_names by document ID, topics with document_id and source_ids,
+  and selected_topic_ids (null for unfiltered generation).
+  Quotas order is MCQ theory, MCQ conceptual, subjective
   theory, subjective conceptual.
 - POST /{id}/generate accepts version and operation_id (UUID). Reuse that
   ID after a transport interruption. A completed replay returns current
   draft data. A failed operation replays its issues. Use a fresh ID after
   fixing a failure. Three starts per minute per workspace, five-minute
   stale operation expiry on the next request.
+- Generation also accepts optional topic_ids (distinct UUIDs from the draft
+  documents). Omission uses saved lecture choices if topics exist. Empty,
+  unknown or impossible selections return 422 issues before provider use.
+- POST /{id}/questions/{question_id}/regenerate takes version and operation_id.
+  The same operation limits apply. Use the question UUID from the current
+  detail. Success returns the updated draft with a new target question ID.
+  Other questions retain their IDs. Invalid output leaves the draft unchanged.
+  Reusing the operation for another target or version returns 409.
 - PUT /{id}/questions accepts version and the complete questions array
   (1-30). Each entry has index (zero based), kind (MCQ or Subjective),
   nature (Theory or Conceptual), difficulty (single level), source
@@ -128,3 +150,90 @@ issues can include a top-level issues array of safe messages.
 - POST /{id}/finalize takes version and returns the frozen record with
   assessment_id. Identical repeats return the same record. The internal
   student_view projection omits teacher fields. No student route yet.
+
+## Rooms (M3-P1)
+
+- POST /api/v1/rooms?workspace_id={uuid} with teacher Bearer and JSON
+  `{"assessment_id":"<uuid>"}` returns 201 with code, room_id, state,
+  title, minutes, participant_limit and expires_at. Only finalized assessments
+  owned by the workspace qualify. Other assessments return 404.
+- POST /api/v1/rooms/join accepts public JSON
+  `{"code":"ABC23456","name":"Sample Student","roll":"R12"}`.
+  Returns 201 with the same metadata excluding code, plus participant_id
+  and a one-time participant_token. Store securely. No quiz content or roster.
+- Errors use error.code. Invalid input returns 422, unavailable codes 404
+  room_unavailable, duplicate or full 409 duplicate_roll or room_full,
+  and excessive join attempts 429 rate_limited.
+
+## M3-P2 lobby
+
+Under /api/v1, teacher Bearer and workspace_id query are required for
+GET /rooms/{room_id}/teacher-state and POST /rooms/{room_id}/start or /end.
+No body required. Responses include room metadata, code and roster entries
+(participant_id, name, roll, joined_at, last_seen_at, status). Starting an active
+room and ending a closed room preserve timestamps. Restarting a closed room
+or ending a waiting room returns 409 room_transition.
+
+GET /participant/room-state uses the participant Bearer alone. The token
+selects the room. No code, roster or questions. Only ACTIVE includes marks
+and instructions. All snapshots contain server_time, state, start_at,
+deadline_at and closed_at (nullable lifecycle times, ISO 8601).
+
+## M1-P4 lecture topics
+
+GET, POST and PUT /api/v1/lectures/{document_id}/topics require the teacher
+Bearer and workspace_id query. All successes return HTTP 200 and an object
+with document_id and ordered topics containing id, title, source_ids (segment
+UUIDs in this document) and included. Responses are no-store.
+
+GET returns an empty list before analysis. POST takes no body and analyzes
+once or returns existing results. PUT replaces the included set using
+{"included_ids": [...]} with distinct topic UUIDs from this document.
+An empty list excludes all. Unknown IDs fail with 422 without changing state.
+Foreign or missing documents give 404. POST can return 422 topic_input_too_long,
+429 rate_limited, or an issues list for quota (429) and provider errors (502).
+
+
+### M4 participant attempts
+
+Room creation accepts optional booleans `shuffle_questions` and `shuffle_options`
+(default false). Cloud student profile includes the signed-in student's id.
+All routes below use a participant bearer under `/api/v1/participant/attempt`.
+The token determines the participant and room. No attempt ID is accepted as
+an ownership selector.
+
+- POST creates or restores. GET and GET /questions read the same snapshot.
+  Includes attempt_id, status, deadline_at, server_time, submitted_at and
+  submit_reason. In progress includes questions (id, kind, stem, marks,
+  options with id and label) and the caller's saved answers.
+- PUT /answers/{question_id} replaces one answer with revision (initially 0),
+  option_id or answer_text (5000 characters maximum), and review (default
+  false). Null clears. Returns revision and saved_at. On 409 stale_revision
+  read the current answer before retry. Invalid selections return 422.
+- POST /submit returns the terminal receipt. Repeated submissions preserve
+  attempt_id, submitted_at and submit_reason. Terminal reads omit questions
+  and answers. Closed writes and unavailable attempts return 409.
+
+
+### M5 integrity controls
+
+POST /api/v1/rooms accepts integrity_mode (Relaxed, Standard by default,
+or Strict) and grace_seconds (null by default, integer 60 through 3600).
+Immutable room settings are returned in room and attempt snapshots.
+Teacher roster entries add incidents (kind, recorded_at, decision),
+submitted_at and submit_reason. Decisions are RECORDED, WARNING or SUBMITTED.
+The length of incidents is the count. The roster shows DISCONNECTED after
+30 seconds without contact and SUBMITTED for terminal attempts.
+
+Participant bearer routes under /api/v1/participant/attempt
+
+- POST /heartbeat takes no body. Send every 10 seconds while foregrounded.
+- POST /violations takes attempt_id and event_id UUIDs and kind BACKGROUND.
+  The token selects the attempt. A mismatched ID returns 409. Retrying
+  the same event does not create an extra incident.
+- Both return status, attempt_id, server_time, deadline_at, incident_count,
+  integrity_mode, grace_seconds, submitted_at and submit_reason. Terminal
+  attempts return the existing receipt without new incidents. No questions,
+  answer data or teacher roster are included in these responses.
+- SECURITY_POLICY denotes a background threshold. CONNECTION_POLICY denotes
+  absence beyond the configured cutoff. Neither is a misconduct finding.

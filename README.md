@@ -1,6 +1,19 @@
 # QuizGuard AI
 
-Local university demo, M0-P3. Teacher Mode opens an anonymous workspace. Student Mode remains a placeholder. Use synthetic data only.
+Local university demo through M5. Teacher Mode opens an anonymous workspace. Student Mode supports timed attempts. Use synthetic data only.
+
+### Try a timed quiz
+
+Apply Alembic migrations through `0011_integrity` before starting the API.
+Finalize an assessment, choose whether to shuffle questions or MCQ options,
+then create a room. Join from Student Mode before the teacher presses Start.
+Read the instructions and choose **Start or resume quiz**. Answer, flag a
+question, jump between questions and wait for **Saved**. Reopen Student Mode
+on the same device, enter the same code and identity (same account in cloud
+mode), then select **Resume on this device**. Only server-saved changes
+survive an app restart. Use a private device, as local demo identities are
+self-reported. Submit and confirm to see the receipt. Teacher end and
+deadline expiry also submit active attempts. Scores are reserved for M6.
 
 ## Start FastAPI
 
@@ -162,9 +175,9 @@ saved selection.
 ## Teacher quizzes (M2-P1 through P4)
 
 From backend run `..\.venv\Scripts\python -m alembic upgrade head` and
-restart the API. For live generation set OPENAI_API_KEY in backend/.env
-and optionally OPENAI_MODEL (default gpt-4o-mini). Keep this file private.
-Generation sends the saved configuration and lecture text to OpenAI and
+restart the API. For live generation set GEMINI_API_KEY in backend/.env
+and optionally GEMINI_MODEL (default gemini-3.1-flash-lite). Keep this file private.
+Generation sends the saved configuration and lecture text to Gemini and
 may incur charges. Only use authorized synthetic material for the demo.
 
 1. Select ready lectures in Material library and tap Quizzes in the toolbar.
@@ -176,8 +189,97 @@ may incur charges. Only use authorized synthetic material for the demo.
    in the editor. For short answers supply criteria totaling the marks.
 5. Save questions and approve any changed totals or mix. Save and finalize
    also saves edits before requesting permanent confirmation. Reopen the
-   finalized version to see its assessment ID. Rooms are outside this build.
+   finalized version to see its assessment ID and create a room.
 
 A referenced lecture cannot be deleted even after clearing the selection.
-Draft removal and targeted regeneration are unavailable. Unsaved edits
+Draft removal is unavailable. Unsaved edits
 are lost when leaving the screen.
+
+## M1-P3 Word and PowerPoint lectures
+
+From backend run `..\.venv\Scripts\python -m pip install -r requirements.txt`
+and restart FastAPI. No database migration or Gemini request is required.
+In Teacher Mode, choose Add lecture, then Upload PDF, PPTX or DOCX.
+Try a presentation with a blank second slide and a Word file containing a
+table. Check the slide and paragraph numbers in the preview, reopen both in
+Material library and select them together for a quiz.
+
+PPTX reads slide shapes, grouped text and tables. DOCX reads body paragraphs
+including table cells. Blank units are skipped. Speaker notes, headers,
+footers, images, OCR and embedded media are outside this phase. Export older
+.ppt and .doc files to .pptx or .docx first. Office packages are processed
+in-process for the private demo. Defaults are 10 MiB uploaded, 50 MiB
+expanded, 3,000 archive entries, 300 slides or 5,000 Word paragraphs and
+300,000 extracted characters.
+
+## M1-P4 lecture topics
+
+From backend run `..\.venv\Scripts\python -m alembic upgrade head` and restart
+FastAPI. Set GEMINI_API_KEY in backend/.env for new analyses.
+
+1. Open Teacher Mode → Material library and tap a ready lecture's name.
+2. Tap Topics. Opening this screen reads saved topics only.
+3. Choose Analyze topics to send that lecture's extracted text and source
+   segment IDs to Gemini. Use synthetic material for the demo.
+4. Tap a page, slide, paragraph or notes label to verify its source. Uncheck
+   unwanted topics, save the selection and reopen Topics to verify it.
+
+Selections are per lecture and supply the defaults for new quiz generation.
+For an explicit live check with a synthetic three-page PDF, run
+`..\.venv\Scripts\python -m pytest -q -s tests/live_topics.py --tb=short`
+from backend. This uses Gemini quota and a disposable test database.
+
+## M2-P5 topic controls and single-question regeneration
+
+Run `..\.venv\Scripts\python -m alembic upgrade head` from backend and restart
+FastAPI. Analyze the desired lectures, select them in Material library and
+open Quizzes. Save or reopen an empty draft. Check the topics for this quiz
+before generating. Choose at least one and no more than the question count.
+If any lecture has topics, only checked topics and their cited segments
+are used. Analyze all lectures you want included. Without analyzed topics,
+the original whole-lecture planning flow runs.
+
+Review difficulty, marks and the Source link for each item. Filtered topics
+link to their cited segments. Other items can show the whole lecture.
+Check the content yourself, especially when topics share a segment.
+Save pending edits before choosing Regenerate question. Confirming replaces
+one draft question and its answer on success. Check it before finalizing.
+To run a synthetic live Gemini check using API quota, run
+`..\.venv\Scripts\python -m pytest -q -s tests/live_regeneration.py --tb=short`.
+
+## M3-P1 room creation and joining
+
+From backend run `..\.venv\Scripts\python -m alembic upgrade head` and restart
+FastAPI. Open Teacher Mode, Material library, Quizzes and a finalized quiz.
+Choose Create room and Copy code. Keep the teacher screen open. Each creation
+issues a new code. On two clients open Student Mode, enter the code, synthetic
+names and distinct rolls. Verify WAITING and retry with a duplicate roll.
+The teacher roster refreshes every three seconds. Choose Start quiz and
+compare the deadline on both student screens. Try a third join after start
+and confirm it fails. Choose End quiz and confirm both screens close.
+Keep these screens open. Reopening rooms, question delivery and submission
+are not implemented in M3-P2.
+
+
+### Try assessment integrity controls
+
+When creating a room choose Relaxed (record only), Standard (warn twice and
+submit on event three, the default), or Strict (submit on event one).
+The room policy is fixed at creation and shown before the attempt.
+In Student Mode, start the quiz, navigate between questions, then press
+Home and return. Check the warning and tap the student in the teacher
+roster to inspect the recorded time, decision and submission reason.
+A screen lock can also produce a background signal. Inactive overlays
+alone do not qualify. No grade changes or cheating verdicts are inferred.
+
+After 30 seconds without contact a participant appears disconnected.
+By default a student may return on the same device until the deadline.
+Optionally choose submission after 60, 120 or 300 seconds without contact.
+Disclose this before starting. It applies even to crashes and network loss.
+
+Only use synthetic data. Android requests FLAG_SECURE while the quiz is open.
+Capture restrictions vary by OS and device and are unavailable on other
+platforms. Answer fields limit clipboard menus and common shortcuts. Input
+methods, other devices, abrupt process death and modified clients can defeat
+these safeguards. The app cannot determine why a student left, verify
+identity or guarantee lockdown. No camera, microphone or app history is read.

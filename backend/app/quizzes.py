@@ -45,7 +45,7 @@ def run(db, sql, **args):
 
 
 def owned(db, owner, qid, edit=False):
-    row = run(db, """SELECT id,config,status,version,assessment_id FROM quizzes
+    row = run(db, """SELECT id,config,status,version,assessment_id,selected_topic_ids FROM quizzes
         WHERE id=:q AND workspace_id=:w FOR UPDATE""", q=qid, w=owner.id).mappings().first()
     if not row:
         raise HTTPException(404)
@@ -54,10 +54,22 @@ def owned(db, owner, qid, edit=False):
     return dict(row)
 
 
+def catalog(db, qid):
+    return [dict(r) for r in run(db, """SELECT t.id::text AS id, t.title,
+        t.document_id::text AS document_id, t.source_ids, t.included
+        FROM lecture_topics t JOIN quiz_sources s ON s.document_id=t.document_id
+        WHERE s.quiz_id=:q ORDER BY t.document_id,t.position""", q=qid).mappings()]
+
+
 def view(db, owner, qid):
     row = owned(db, owner, qid)
     row["quotas"] = quotas(row["config"])
-    row["questions"] = list(run(db, "SELECT data FROM questions WHERE quiz_id=:q ORDER BY position", q=qid).scalars())
+    questions = run(db, "SELECT id,data FROM questions WHERE quiz_id=:q ORDER BY position", q=qid).all()
+    row["questions"] = [r.data for r in questions]
+    row["question_ids"] = [r.id for r in questions]
+    row["topics"] = catalog(db, qid)
+    row["source_names"] = {str(d):name for d,name in run(db, """SELECT document_id,filename
+        FROM quiz_sources JOIN lecture_documents ON id=document_id WHERE quiz_id=:q""",q=qid)}
     return row
 
 
@@ -110,9 +122,12 @@ def problem(*issues, status=422):
     return JSONResponse({"issues":issues},status_code=status)
 
 
-def store_questions(db,qid,rows):
-    run(db,"DELETE FROM questions WHERE quiz_id=:q",q=qid)
-    for i,r in enumerate(rows):
+def store_questions(db,qid,rows,position=None):
+    if position is None:
+        run(db,"DELETE FROM questions WHERE quiz_id=:q",q=qid)
+    else:
+        run(db,"DELETE FROM questions WHERE quiz_id=:q AND position=:p",q=qid,p=position)
+    for i,r in enumerate(rows, start=position or 0):
         key = uuid4()
         run(db,"INSERT INTO questions VALUES(:k,:q,:i,cast(:r as jsonb))",
             k=key,q=qid,i=i,r=json.dumps(r))
@@ -124,39 +139,102 @@ def store_questions(db,qid,rows):
 
 
 class Operation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     operation_id: UUID
     version: int
 
 
+class Generation(Operation):
+    topic_ids: list[UUID] | None = Field(default=None, max_length=100)
+
+
 @router.post("/{qid}/generate")
-def generate(qid: UUID, op: Operation, db: Database, owner: Owner):
+def generate(qid: UUID, op: Generation, db: Database, owner: Owner):
+    return execute(db, owner, qid, op)
+
+
+@router.post("/{qid}/questions/{question_id}/regenerate")
+def regenerate(qid: UUID, question_id: UUID, op: Operation, db: Database, owner: Owner):
+    return execute(db, owner, qid, op, question_id)
+
+
+def prepare(db, qid, row, op, target):
+    topics = catalog(db, qid)
+    c = row["config"]
+    if target is None:
+        ids = op.topic_ids
+        if ids is None and topics:
+            ids = [t["id"] for t in topics if t["included"]]
+    else:
+        ids = row["selected_topic_ids"]
+    selected = {str(key) for key in ids or []}
+    allowed = [t for t in topics if t["id"] in selected]
+    if ids is not None and (not allowed or len(allowed) != len(ids)):
+        raise ai.Issue("Select at least one valid topic from these lectures. Each topic must be unique.")
+    if target is None and len(allowed) > c["count"]:
+        raise ai.Issue("More topics than questions. Select fewer topics or increase the question count.")
+    if target is not None and allowed:
+        allowed = [t for t in allowed if t["document_id"] == target["source"]
+                   and t["title"] == target["topic"]]
+        if not allowed:
+            raise ai.Issue("The saved question does not match an included topic and source.")
+    sources = {}
+    for doc, parts in run(db,"SELECT document_id,snapshot FROM quiz_sources WHERE quiz_id=:q",q=qid):
+        key = str(doc)
+        if target is not None and key != target["source"]:
+            continue
+        if allowed:
+            refs = {str(ref) for t in allowed if t["document_id"] == key for ref in t["source_ids"]}
+            parts = [p for p in parts if p["id"] in refs]
+        if parts:
+            sources[key] = "\n".join(p["text"] for p in parts)
+    if not sources or any(t["document_id"] not in sources for t in allowed):
+        raise ai.Issue("Selected topics have no matching lecture text.")
+    return allowed, sources
+
+
+def execute(db, owner, qid, op, question_id=None):
     lock_workspace(db,owner)
     row = owned(db,owner,qid,True)
     args = dict(q=qid,o=op.operation_id)
+    request = dict(op.model_dump(mode="json"), target=str(question_id) if question_id else None)
     run(db,"""UPDATE quiz_operations SET status='FAILED',issues='["Operation expired. Retry."]'
         WHERE quiz_id=:q AND status='RUNNING' AND created_at<now()-interval '5 minutes'""",q=qid)
     old = run(db,"SELECT * FROM quiz_operations WHERE quiz_id=:q AND operation_id=:o",**args).first()
     if old:
+        if (old.request is None and (question_id or op.topic_ids is not None)) or (
+                old.request is not None and old.request != request):
+            return problem("Operation already used for another request.",status=409)
         db.commit()
         if old.status=="DONE":
             return view(db,owner,qid)
         return problem(*(old.issues or ["Still generating. Retry this operation shortly."]),
                        status=409 if not old.issues else 422)
-    if row["version"]!=op.version or view(db,owner,qid)["questions"]:
+    questions = run(db,"SELECT id,data FROM questions WHERE quiz_id=:q ORDER BY position",q=qid).all()
+    if row["version"]!=op.version or (question_id is None and questions):
         raise HTTPException(409)
+    target = next((r.data for r in questions if r.id == question_id), None)
+    if question_id and not target:
+        raise HTTPException(404)
     if run(db,"SELECT 1 FROM quiz_operations WHERE quiz_id=:q AND status='RUNNING'",q=qid).first():
         return problem("Generation in progress. Reopen the draft shortly.",status=409)
     if run(db,"""SELECT count(*) FROM quiz_operations o JOIN quizzes q ON q.id=o.quiz_id
         WHERE q.workspace_id=:w AND o.created_at>now()-interval '1 minute'""",w=owner.id).scalar()>=3:
         raise HTTPException(429)
     c = row["config"]
-    sources = {str(d):"\n".join(s["text"] for s in snapshot) for d,snapshot in run(db,
-        "SELECT document_id,snapshot FROM quiz_sources WHERE quiz_id=:q",q=qid)}
-    run(db,"""INSERT INTO quiz_operations(quiz_id,operation_id,model,prompt_version,status)
-        VALUES(:q,:o,:m,1,'RUNNING')""",m=ai.MODEL,**args)
+    try:
+        allowed, sources = prepare(db, qid, row, op, target)
+    except ai.Issue as exc:
+        return problem(*exc.args)
+    run(db,"""INSERT INTO quiz_operations(quiz_id,operation_id,model,prompt_version,status,request)
+        VALUES(:q,:o,:m,2,'RUNNING',cast(:r as jsonb))""",m=ai.model_name(),r=json.dumps(request),**args)
     db.commit()
     try:
-        rows = ai.generate(c,quotas(c),sources)
+        if target is None:
+            rows = ai.generate(c,quotas(c),sources,allowed)
+        else:
+            slot = {key:target[key] for key in ("index","kind","nature","marks","source","topic","difficulty")}
+            rows = ai.write_slots(c, sources, [slot], [r.data["stem"] for r in questions])
         issues = []
     except ai.Issue as exc:
         rows,issues = [],list(exc.args)
@@ -170,7 +248,10 @@ def generate(qid: UUID, op: Operation, db: Database, owner: Owner):
     if issues:
         db.commit()
         return problem(*issues)
-    store_questions(db,qid,rows)
+    if target is None and allowed:
+        run(db, "UPDATE quizzes SET selected_topic_ids=cast(:ids AS uuid[]) WHERE id=:q",
+            ids=[t["id"] for t in allowed], q=qid)
+    store_questions(db,qid,rows,target["index"] if target else None)
     result = view(db,owner,qid)
     db.commit()
     return result

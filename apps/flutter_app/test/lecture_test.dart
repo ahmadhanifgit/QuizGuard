@@ -16,6 +16,15 @@ class Fixture extends TeacherSessions {
     String? filename,
   }) async {
     if (fail) throw ApiFailure.pdf;
+    if (filename != null && !filename.endsWith('.pdf')) {
+      final key = filename.endsWith('.pptx') ? 'slide' : 'paragraph';
+      return {
+        'status': 'READY',
+        'segments': [
+          <String, dynamic>{key: 3, 'text': 'Lecture text'},
+        ],
+      };
+    }
     return {
       'status': 'READY',
       'segments': filename == null
@@ -31,6 +40,24 @@ class Fixture extends TeacherSessions {
 }
 
 void main() {
+  for (final entry in {'pptx': 'Slide 3', 'docx': 'Paragraph 3'}.entries) {
+    testWidgets('Upload and preview ${entry.key}', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LecturePage(
+            Fixture(),
+            'workspace',
+            pick: () async =>
+                XFile.fromData(Uint8List(12), path: 'course.${entry.key}'),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Upload PDF, PPTX or DOCX'));
+      await tester.pumpAndSettle();
+      expect(find.text(entry.value), findsOneWidget);
+      expect(find.text('Lecture text'), findsOneWidget);
+    });
+  }
   testWidgets('PDF pages, paste and failed extraction', (tester) async {
     final sessions = Fixture();
     await tester.pumpWidget(
@@ -42,7 +69,7 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('Upload PDF'));
+    await tester.tap(find.text('Upload PDF, PPTX or DOCX'));
     await tester.pumpAndSettle();
     for (final label in [
       'course.pdf • 12 bytes',
@@ -60,7 +87,7 @@ void main() {
     expect(find.text('Notes'), findsOneWidget);
     expect(find.text('Momentum'), findsOneWidget);
     sessions.fail = true;
-    await tester.tap(find.text('Upload PDF'));
+    await tester.tap(find.text('Upload PDF, PPTX or DOCX'));
     await tester.pumpAndSettle();
     expect(find.text(ApiFailure.pdf.message), findsOneWidget);
     expect(find.text('Momentum'), findsNothing);

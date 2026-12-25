@@ -48,7 +48,7 @@ def test_p2(setup,monkeypatch):
     assert sum(s["nature"]=="Theory" for s in slots)==5
     with pytest.raises(ai.Issue,match="Narrow"):
         ai.plan(c,quotas(c),{"x":"x"*32001},topics)
-    monkeypatch.delenv("OPENAI_API_KEY",raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY",raising=False)
     with pytest.raises(ai.Issue,match="missing"):
         ai.plan(c,quotas(c),{"x":"mass"},ai.provider)
 
@@ -136,7 +136,7 @@ def test_p3_recovery(client,setup,monkeypatch,failure):
         if failure=="timeout":
             raise ai.httpx.TimeoutException("private")
         return ai.httpx.Response(429)
-    monkeypatch.setenv("OPENAI_API_KEY","private")
+    monkeypatch.setenv("GEMINI_API_KEY","private")
     monkeypatch.setattr(ai.httpx,"post",fail)
     response=start(client,setup)
     assert response.status_code==422 and failure in response.text and "private" not in response.text
@@ -182,3 +182,29 @@ def test_p1_p4_pdf_protection(client,setup,monkeypatch,tmp_path):
             assert list(pool.map(lambda _:client.delete(source,**a).status_code,range(2)))==[409,409]
         assert (tmp_path/(doc["id"]+".pdf")).read_bytes()==data
         assert client.get(source,**a).json()["segments"]==doc["segments"]
+
+
+@pytest.mark.parametrize("reason", ["STOP", "MAX_TOKENS"])
+def test_gemini_provider(monkeypatch, reason):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-secret")
+    monkeypatch.setenv("GEMINI_MODEL", "test-model")
+
+    def post(url, headers, timeout, json):
+        assert url == "https://generativelanguage.googleapis.com/v1beta/models/test-model:generateContent"
+        assert headers == {"x-goog-api-key": "test-secret"}
+        assert json["generationConfig"]["responseJsonSchema"] == ai.Topics.model_json_schema()
+        assert "lecture input" not in str(json["systemInstruction"])
+        assert "lecture input" in str(json["contents"])
+        return ai.httpx.Response(200, request=ai.httpx.Request("POST", url), json={
+            "candidates": [{"finishReason": reason, "content": {
+                "parts": [{"text": '{"topics":["gravity"]}'}]}}]})
+
+    monkeypatch.setattr(ai.httpx, "post", post)
+    def generate():
+        return ai.provider("Plan", {}, {"x": "lecture input"}, [], ai.Topics)
+
+    if reason == "STOP":
+        assert generate() == {"topics": ["gravity"]}
+    else:
+        with pytest.raises(ai.Issue, match="incomplete"):
+            generate()

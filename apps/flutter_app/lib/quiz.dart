@@ -1,8 +1,11 @@
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 
 import 'core/api.dart';
+import 'rooms.dart';
+import 'lecture.dart';
 
 String planned(Json c) {
   final n = c['count'] as int;
@@ -25,6 +28,9 @@ class _QuizState extends State<QuizPage> {
   late Json config;
   List items = [];
   String? problem;
+  String integrityMode = "Standard";
+  int? graceSeconds;
+  bool shuffleQuestions = false, shuffleOptions = false;
   bool busy = false;
   String get path => quiz == null ? '' : '/${quiz!['id']}';
   @override
@@ -75,6 +81,14 @@ class _QuizState extends State<QuizPage> {
 
   void showQuiz(Json q) {
     quiz = q;
+    operation = null;
+    original = jsonEncode(questions);
+    selected = q['selected_topic_ids'] == null
+        ? {
+            for (final t in topics)
+              if (t['included'] == true) t['id'] as String,
+          }
+        : Set<String>.from(q['selected_topic_ids']);
     q['questionsSaved'] = questions.isNotEmpty;
     config = Map.of(q['config'] as Json);
   }
@@ -100,7 +114,14 @@ class _QuizState extends State<QuizPage> {
         value: obj[key],
         isExpanded: true,
         items: [
-          for (final v in values) DropdownMenuItem(value: v, child: Text(v)),
+          for (final v in values)
+            DropdownMenuItem(
+              value: v,
+              child: Text(
+                key == 'source' ? sourceName(v) : v,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
         ],
         onChanged: (v) => setState(() => obj[key] = v),
       );
@@ -139,6 +160,8 @@ class _QuizState extends State<QuizPage> {
         if (config['document_ids'].isEmpty) {
           throw QuizIssue('Select lecture material in the library first.');
         }
+        final previousTopics = topics.map((t) => t['id']).toSet();
+        final previousSelection = selected;
         showQuiz(
           await widget.api.quiz(
             widget.teacher,
@@ -147,11 +170,98 @@ class _QuizState extends State<QuizPage> {
             quiz == null ? 'POST' : 'PUT',
           ),
         );
+        for (final id in previousTopics) {
+          if (previousSelection.contains(id)) {
+            selected.add(id);
+          } else {
+            selected.remove(id);
+          }
+        }
       }),
       child: Text(quiz == null ? 'Save draft' : 'Update configuration'),
     ),
   ];
   String? operation;
+  String? retryPath;
+  String original = '';
+  Set<String> selected = {};
+  List get topics => quiz?['topics'] ?? [];
+  String sourceName(String id) => quiz?['source_names']?[id] ?? id;
+  bool get dirty => jsonEncode(questions) != original;
+
+  Widget filters() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text('Quiz topics', style: Theme.of(context).textTheme.titleMedium),
+      const Text(
+        'Only checked topics will be used. Each needs at least one question. Unanalyzed lectures are skipped while filtering.',
+      ),
+      for (final topic in topics)
+        CheckboxListTile(
+          title: Text(topic['title']),
+          subtitle: Text(sourceName(topic['document_id'])),
+          value: selected.contains(topic['id']),
+          onChanged: (value) => setState(() {
+            operation = null;
+            if (value == true) {
+              selected.add(topic['id']);
+            } else {
+              selected.remove(topic['id']);
+            }
+          }),
+        ),
+    ],
+  );
+
+  Future<void> preview(Json question) => act(() async {
+    final id = question['source'] as String;
+    final doc = await widget.api.lecture(widget.teacher, id);
+    if (!mounted) return;
+    final refs = {
+      for (final t in topics)
+        if (t['document_id'] == id && t['title'] == question['topic'])
+          ...List<String>.from(t['source_ids']),
+    };
+    final parts = (doc['segments'] as List)
+        .where((p) => refs.isEmpty || refs.contains(p['id']))
+        .toList();
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: Text(sourceName(id))),
+          body: ListView.builder(
+            padding: const EdgeInsets.all(16),
+            itemCount: parts.length,
+            itemBuilder: (ctx, i) => Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  sourceLabel(parts[i]),
+                  style: Theme.of(ctx).textTheme.titleMedium,
+                ),
+                SelectableText(parts[i]['text']),
+                const Divider(),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  });
+
+  Future<void> replaceQuestion(int index) async {
+    if (dirty || busy) return;
+    final id = quiz!['question_ids'][index];
+    if (!await confirm(
+      'Regenerate question ${index + 1}?',
+      'Replace this question and its answer. Its topic, source, marks, type, nature and difficulty stay the same.',
+    )) {
+      return;
+    }
+    if (mounted) await generate(target: id);
+  }
+
   String newId() {
     final random = Random.secure();
     String hex(int n) =>
@@ -159,13 +269,20 @@ class _QuizState extends State<QuizPage> {
     return '${hex(8)}-${hex(4)}-4${hex(3)}-8${hex(3)}-${hex(12)}';
   }
 
-  Future<void> generate() => act(() async {
+  Future<void> generate({String? target}) => act(() async {
+    final route = target == null
+        ? '$path/generate'
+        : '$path/questions/$target/regenerate';
+    if (retryPath != route) operation = null;
+    retryPath = route;
     operation ??= newId();
     try {
       showQuiz(
-        await widget.api.quiz(widget.teacher, '$path/generate', {
+        await widget.api.quiz(widget.teacher, route, {
           'operation_id': operation,
           'version': quiz!['version'],
+          if (target == null && topics.isNotEmpty)
+            'topic_ids': selected.toList(),
         }),
       );
       operation = null;
@@ -271,7 +388,7 @@ class _QuizState extends State<QuizPage> {
               TextFormField(
                 initialValue: q['options'][j],
                 decoration: InputDecoration(labelText: 'Option ${j + 1}'),
-                onChanged: (v) => q['options'][j] = v,
+                onChanged: (v) => setState(() => q['options'][j] = v),
               ),
             DropdownButton<int>(
               value: q['correct'],
@@ -323,27 +440,125 @@ class _QuizState extends State<QuizPage> {
     if (quiz == null || (questions.isEmpty && quiz!['questionsSaved'] != true))
       ...settings(),
     if (quiz != null) ...[
-      if (questions.isEmpty && quiz!['questionsSaved'] != true)
+      if (questions.isEmpty && quiz!['questionsSaved'] != true) ...[
+        if (topics.isNotEmpty) filters(),
         FilledButton(
-          onPressed: generate,
+          onPressed: () => generate(),
           child: Text(busy ? 'Working...' : 'Generate from saved settings'),
         ),
+      ],
       if (questions.isNotEmpty) ...[
         Text(
           "${config['instructions']}\n${config['minutes']} minutes - ${config['marks']} marks\n${planned(config)}",
         ),
-        if (frozen)
-          SelectableText("Finalized assessment ${quiz!['assessment_id']}")
-        else
+        if (frozen) ...[
+          SelectableText("Finalized assessment ${quiz!['assessment_id']}"),
+          SwitchListTile(
+            title: const Text('Shuffle questions'),
+            value: shuffleQuestions,
+            onChanged: busy
+                ? null
+                : (v) => setState(() => shuffleQuestions = v),
+          ),
+          SwitchListTile(
+            title: const Text('Shuffle MCQ options'),
+            value: shuffleOptions,
+            onChanged: busy ? null : (v) => setState(() => shuffleOptions = v),
+          ),
+          DropdownButtonFormField<String>(
+            decoration: const InputDecoration(labelText: 'Integrity policy'),
+            initialValue: integrityMode,
+            items: const [
+              DropdownMenuItem(
+                value: 'Relaxed',
+                child: Text('Relaxed · Record only'),
+              ),
+              DropdownMenuItem(
+                value: 'Standard',
+                child: Text('Standard · Submit on third exit'),
+              ),
+              DropdownMenuItem(
+                value: 'Strict',
+                child: Text('Strict · Submit on first exit'),
+              ),
+            ],
+            onChanged: busy ? null : (v) => setState(() => integrityMode = v!),
+          ),
+          DropdownButtonFormField<int>(
+            decoration: const InputDecoration(labelText: 'If contact is lost'),
+            initialValue: graceSeconds ?? 0,
+            items: [
+              const DropdownMenuItem(
+                value: 0,
+                child: Text('Allow return until deadline'),
+              ),
+              for (final seconds in [60, 120, 300])
+                DropdownMenuItem(
+                  value: seconds,
+                  child: Text('Submit after $seconds seconds'),
+                ),
+            ],
+            onChanged: busy
+                ? null
+                : (v) => setState(() => graceSeconds = v == 0 ? null : v),
+          ),
+          FilledButton(
+            onPressed: busy
+                ? null
+                : () => act(() async {
+                    final room = await widget.api.createRoom(
+                      widget.teacher,
+                      quiz!['assessment_id'],
+                      shuffleQuestions: shuffleQuestions,
+                      shuffleOptions: shuffleOptions,
+                      integrityMode: integrityMode,
+                      graceSeconds: graceSeconds,
+                    );
+                    if (!mounted) return;
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            RoomPage(room, widget.api, widget.teacher),
+                      ),
+                    );
+                  }),
+            child: const Text('Create room'),
+          ),
+        ] else
           const Text(
             'Verify each answer against the lecture before finalizing.',
           ),
-        for (int i = 0; i < questions.length; i++)
+        if (!frozen && dirty)
+          const Text('Save edits before regenerating a question.'),
+        for (int i = 0; i < questions.length; i++) ...[
+          ListTile(
+            title: Text("${i + 1}. ${questions[i]['topic']}"),
+            subtitle: Text(
+              "${questions[i]['difficulty']} · ${questions[i]['nature']} · ${questions[i]['marks']} marks",
+            ),
+          ),
+          Wrap(
+            children: [
+              TextButton.icon(
+                icon: const Icon(Icons.description_outlined),
+                onPressed: () => preview(questions[i]),
+                label: Text('Source: ${sourceName(questions[i]["source"])}'),
+              ),
+              if (!frozen && i < (quiz!['question_ids'] as List? ?? []).length)
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.refresh),
+                  onPressed: dirty ? null : () => replaceQuestion(i),
+                  label: const Text('Regenerate question'),
+                ),
+            ],
+          ),
           AbsorbPointer(
             key: ObjectKey(questions[i]),
             absorbing: frozen,
             child: editor(questions[i], i),
           ),
+        ],
       ],
       if (!frozen) ...[
         Wrap(
@@ -373,7 +588,7 @@ class _QuizState extends State<QuizPage> {
     ),
     body: Column(
       children: [
-        if (busy && (quiz == null || questions.isEmpty))
+        if (busy && (quiz == null || questions.isEmpty || operation != null))
           const LinearProgressIndicator(),
         if (problem != null)
           ConstrainedBox(

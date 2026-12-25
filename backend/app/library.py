@@ -102,7 +102,7 @@ def remove(document_id: UUID, db: Database, owner: Owner):
     if doc.status not in ("FAILED", "READY"):
         raise HTTPException(409)
     # All future QuizSources must also reference this row with ON DELETE RESTRICT.
-    path = lectures.ROOT / f"{doc.id}.pdf" if doc.storage_ref else None
+    path = lectures.ROOT / f"{doc.id}.{doc.format}" if doc.storage_ref else None
     try:
         db.delete(doc)
         db.commit()
