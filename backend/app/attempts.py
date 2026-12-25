@@ -132,6 +132,9 @@ def handle(db, user, *, start=False, submit=False, question=None, answer=None, e
     room = run(db, """SELECT r.*,q.id AS quiz_id FROM quiz_rooms r
         JOIN quizzes q USING(assessment_id) WHERE r.id=:id FOR UPDATE OF r""",
         id=user.room_id).one()
+    if not run(db, "SELECT 1 FROM participants WHERE id=:p AND room_id=:r",
+               p=user.id, r=room.id).scalar():
+        return error(401, "invalid_credential")
     now = run(db, "SELECT clock_timestamp()").scalar_one()
     enforce_absence(db, room, now)
     expired = room.status == "ACTIVE" and now >= room.deadline_at

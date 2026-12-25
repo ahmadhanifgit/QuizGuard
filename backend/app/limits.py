@@ -53,6 +53,6 @@ class WorkspaceLimits:
             if size or request.query_params:
                 return error(422, "invalid_request")
         response = await call_next(request)
-        if request.url.path.startswith(("/api/v1/quizzes", "/api/v1/rooms", "/api/v1/participant")):
+        if request.url.path.startswith(("/api/v1/quizzes", "/api/v1/rooms", "/api/v1/participant", "/api/v1/teacher/")):
             response.headers["Cache-Control"] = "no-store"
         return response

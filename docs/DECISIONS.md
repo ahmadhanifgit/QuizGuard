@@ -163,3 +163,38 @@ The optional cutoff runs before refreshing last contact, on teacher reads
 and on startup and periodic sweeps. The earlier cutoff wins with the normal
 deadline winning ties. Neither loss of contact nor a background event
 directly changes marks. The teacher reviews signals separately.
+
+
+### M6 and M7
+
+PostgreSQL initializes grades in the submission transaction and backfills
+existing submitted attempts. The stable option ID determines MCQ correctness.
+Totals are derived from numeric marks. A missing written mark leaves the
+written subtotal and total incomplete. Result versions serialize manual edits,
+review and approval. The API releases room locks during Gemini calls and checks
+policy, approval and item timestamp before saving a proposal. Prompts exclude
+roster identifiers and other answers. Evidence stays teacher-only. Blank
+answers receive zero in the AI workflow without a model call.
+
+Batch execution is sequential in the open teacher view. Server operations and
+saved grades survive a client restart. Reopen and reselect unfinished work
+if navigation interrupts the queue. Approved results, including published
+ones, feed class statistics. Topic percentages use total earned divided by
+possible points across approved responses. Integrity incidents never change
+scores. No pass/fail threshold, optional answer key release or AI-generated
+class recommendations are enabled.
+
+### M3-P3 and M8
+
+Set capacity and entry rules once at creation. Default rooms keep 40 seats
+and close entry at start. The demo allows 1 through 200 seats, a validation
+bound rather than a load-test claim. Active rooms require explicit late
+entry and the original deadline. Admission checks the database clock again
+at insertion. Removing a waiting registration invalidates the bearer and
+frees its seat. Recheck membership under the room lock to cover a concurrent
+removal. Connection and attempt states are independent in the roster.
+
+Use a private loopback server with Android reverse forwarding for rehearsals.
+Keep live Gemini tests outside default discovery. Each rehearsal uses a
+fresh migrated database and synthetic data. Keep published results scoped to
+the student bearer. The local runbook does not require public deployment.

@@ -412,12 +412,16 @@ class ApiClient {
   Future<Json> createRoom(
     TeacherCredential teacher,
     String assessment, {
+    int participantLimit = 40,
+    bool allowLateJoin = false,
     bool shuffleQuestions = false,
     bool shuffleOptions = false,
     String integrityMode = "Standard",
     int? graceSeconds,
   }) => _roomRequest({
     'assessment_id': assessment,
+    if (participantLimit != 40) 'participant_limit': participantLimit,
+    if (allowLateJoin) 'allow_late_join': true,
     if (shuffleQuestions) 'shuffle_questions': true,
     if (shuffleOptions) 'shuffle_options': true,
     if (integrityMode != 'Standard') 'integrity_mode': integrityMode,
@@ -530,6 +534,76 @@ class ApiClient {
       throw ApiFailure.offline;
     } on FormatException {
       throw ApiFailure.invalid;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<Json> results(
+    Credential credential,
+    String path, {
+    Json? body,
+    bool patch = false,
+  }) async {
+    final teacher = credential is TeacherCredential;
+    if (!teacher && path != 'result') throw ApiFailure.denied;
+    final auth = (teacher ? Endpoint.library : Endpoint.participant)
+        .authorization(origin, credential);
+    final uri = teacher
+        ? origin
+              .resolve('/api/v1/teacher/$path')
+              .replace(
+                queryParameters: {'workspace_id': credential.workspaceId},
+              )
+        : origin.resolve('/api/v1/participant/result');
+    final client = HttpClient();
+    Future<Json> send() async {
+      final req = await client.openUrl(
+        body == null
+            ? 'GET'
+            : patch
+            ? 'PATCH'
+            : 'POST',
+        uri,
+      );
+      req.followRedirects = false;
+      req.headers.set('Authorization', auth!);
+      if (body != null) {
+        req.headers.contentType = ContentType.json;
+        req.add(utf8.encode(jsonEncode(body)));
+      }
+      final response = await req.close();
+      final raw = await response.transform(utf8.decoder).join();
+      if (response.statusCode == 200 && path.endsWith('.csv')) {
+        return {'csv': raw};
+      }
+      final data = jsonDecode(raw) as Json;
+      if (response.statusCode != 200) {
+        throw QuizIssue(switch (data['error']?['code']) {
+          'policy_locked_or_changed' =>
+            'Approved AI scores lock the policy. Refresh the room.',
+          'incomplete_grades' => 'Grade every question before approving.',
+          'close_room_first' => 'End the room before publishing.',
+          'room_budget_exhausted' =>
+            'Room AI limit reached. Try later or grade manually.',
+          'already_running' =>
+            'Grading in progress. Refresh to check progress.',
+          'invalid_marks' || 'invalid_request' =>
+            'Check the mark range and use at most two decimal places.',
+          _ => 'Access denied or data changed. Refresh and try again.',
+        });
+      }
+      return data;
+    }
+
+    try {
+      return await send().timeout(
+        Duration(seconds: path.endsWith('/ai-grade') ? 300 : 25),
+      );
+    } on QuizIssue {
+      rethrow;
+    } catch (_) {
+      throw ApiFailure.offline;
     } finally {
       client.close(force: true);
     }

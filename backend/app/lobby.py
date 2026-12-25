@@ -22,6 +22,10 @@ def snapshot(db, room_id, *, workspace=None, participant=None, action=None):
         id=room_id, w=workspace).first()
     if not room:
         return error(404, "room_unavailable")
+    # A removal may have committed between authentication and the room lock.
+    if participant is not None and not run(db, """SELECT 1 FROM participants
+            WHERE id=:p AND room_id=:r""", p=participant, r=room_id).scalar():
+        return error(401, "invalid_credential")
     now = run(db, "SELECT clock_timestamp()").scalar_one()
     enforce_absence(db, room, now)
     state, start, deadline, closed = room.status, room.start_at, room.deadline_at, room.closed_at
@@ -56,7 +60,8 @@ def snapshot(db, room_id, *, workspace=None, participant=None, action=None):
                   closed_at=closed, server_time=now)
     if participant is None:
         rows = run(db, """SELECT p.id AS participant_id, display_name AS name, roll,
-            joined_at, last_seen_at, a.submit_reason, a.submitted_at,
+            joined_at, last_seen_at, coalesce(a.status,'NOT_STARTED') AS attempt_status,
+            a.submit_reason, a.submitted_at,
             (SELECT coalesce(json_agg(json_build_object('kind',kind,'recorded_at',recorded_at,
              'decision',decision) ORDER BY recorded_at),'[]') FROM violations v
              WHERE v.attempt_id=a.id) AS incidents

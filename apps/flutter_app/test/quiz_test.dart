@@ -63,7 +63,17 @@ void main() {
     expect(find.textContaining('Finalized assessment'), findsOneWidget);
     expect(find.text('Delete question'), findsNothing);
     expect(find.text('Regenerate question'), findsNothing);
+    final seats = find.byWidgetPredicate(
+      (w) => w is TextField && w.decoration?.labelText == 'Participant limit',
+    );
+    await t.enterText(seats, '0');
+    await t.pumpAndSettle();
+    expect(find.textContaining('Enter a whole number'), findsOneWidget);
+    await t.enterText(seats, '7');
+    await t.pumpAndSettle();
+    await tap('Allow late joining');
     await tap('Create room');
+    expect(api.settings, (7, true));
     expect(find.text('WAITING'), findsOneWidget);
     expect(find.text('ABC23456'), findsOneWidget);
     String? copied;
@@ -97,6 +107,7 @@ void main() {
 }
 
 class Fixture extends ApiClient {
+  (int, bool)? settings;
   List? selection;
   int replacements = 0;
   @override
@@ -150,11 +161,14 @@ class Fixture extends ApiClient {
   Future<Json> createRoom(
     TeacherCredential teacher,
     String assessment, {
+    int participantLimit = 40,
+    bool allowLateJoin = false,
     bool shuffleQuestions = false,
     bool shuffleOptions = false,
     String integrityMode = "Standard",
     int? graceSeconds,
   }) async {
+    settings ??= (participantLimit, allowLateJoin);
     expect(assessment, 'abc');
     return {
       'room_id': 'room',

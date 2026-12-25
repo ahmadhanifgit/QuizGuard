@@ -60,3 +60,6 @@ from .topics import router as topics_router
 app.include_router(topics_router)
 
 app.include_router(attempt_router)
+
+from .grading import router as grading_router
+app.include_router(grading_router)

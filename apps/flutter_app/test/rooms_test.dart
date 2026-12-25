@@ -49,7 +49,60 @@ class JoinApi extends ApiClient {
   }
 }
 
+class MonitorApi extends ApiClient {
+  final Json state = {
+    'title': 'Processes and threads',
+    'minutes': 20,
+    'participant_limit': 2,
+    'room_id': 'room',
+    'state': 'ACTIVE',
+    'allow_late_join': true,
+    'code': 'XYZ23456',
+    'deadline_at': '2026-12-26T08:00:00Z',
+    'roster': [
+      {
+        'name': 'Synthetic student',
+        'roll': 'S01',
+        'status': 'JOINED',
+        'last_seen_at': '2026-12-26T07:44:00Z',
+        'attempt_status': 'IN_PROGRESS',
+        'incidents': [],
+      },
+    ],
+  };
+  @override
+  Future<Json> lobby(
+    String id,
+    Credential credential,
+    RoomAction action,
+  ) async => state;
+}
+
 void main() {
+  testWidgets('Narrow active roster keeps the late code and hides removal', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(320, 640);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final api = MonitorApi();
+    final teacher = TeacherCredential.fromJson(api.origin, {
+      'id': '00000000-0000-0000-0000-000000000000',
+      'management_token': 'a' * 43,
+    });
+    await t.pumpWidget(MaterialApp(home: RoomPage(api.state, api, teacher)));
+    await t.pumpAndSettle();
+    expect(find.text('Late joining enabled'), findsOneWidget);
+    expect(find.text('XYZ23456'), findsOneWidget);
+    expect(find.textContaining('1 in progress'), findsOneWidget);
+    await t.drag(find.byType(ListView), const Offset(0, -600));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Last seen'), findsOneWidget);
+    expect(find.textContaining('Answering'), findsOneWidget);
+    expect(find.byIcon(Icons.person_remove_outlined), findsNothing);
+    expect(t.takeException(), isNull);
+  });
   testWidgets('Validate, reject duplicate, save token and show waiting state', (
     t,
   ) async {

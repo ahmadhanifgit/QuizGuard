@@ -1,3 +1,4 @@
+import 'results.dart';
 import 'library.dart';
 import 'lecture.dart';
 
@@ -104,6 +105,15 @@ class _TeacherPageState extends State<TeacherPage> {
                                 snapshot.data!.id,
                               ),
                             ),
+                          ),
+                        ),
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.assessment_outlined),
+                          label: const Text('Grading & results'),
+                          onPressed: () => openRooms(
+                            context,
+                            widget.sessions,
+                            snapshot.data!.id,
                           ),
                         ),
                         OutlinedButton.icon(

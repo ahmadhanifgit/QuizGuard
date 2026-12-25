@@ -30,6 +30,8 @@ class _QuizState extends State<QuizPage> {
   String? problem;
   String integrityMode = "Standard";
   int? graceSeconds;
+  int? participantLimit = 40;
+  bool allowLateJoin = false;
   bool shuffleQuestions = false, shuffleOptions = false;
   bool busy = false;
   String get path => quiz == null ? '' : '/${quiz!['id']}';
@@ -453,6 +455,37 @@ class _QuizState extends State<QuizPage> {
         ),
         if (frozen) ...[
           SelectableText("Finalized assessment ${quiz!['assessment_id']}"),
+          const SizedBox(height: 16),
+          Text('Room settings', style: Theme.of(context).textTheme.titleLarge),
+          const Text('Settings are fixed when you create the room.'),
+          const SizedBox(height: 12),
+          TextFormField(
+            initialValue: '40',
+            enabled: !busy,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(
+              labelText: 'Participant limit',
+              helperText: '1–200 students',
+              border: const OutlineInputBorder(),
+              errorText: participantLimit == null
+                  ? 'Enter a whole number from 1 to 200'
+                  : null,
+            ),
+            onChanged: (text) {
+              final n = int.tryParse(text.trim());
+              setState(
+                () => participantLimit = n != null && n >= 1 && n <= 200
+                    ? n
+                    : null,
+              );
+            },
+          ),
+          SwitchListTile(
+            title: const Text('Allow late joining'),
+            subtitle: const Text('Late arrivals use the original deadline.'),
+            value: allowLateJoin,
+            onChanged: busy ? null : (v) => setState(() => allowLateJoin = v),
+          ),
           SwitchListTile(
             title: const Text('Shuffle questions'),
             value: shuffleQuestions,
@@ -466,6 +499,7 @@ class _QuizState extends State<QuizPage> {
             onChanged: busy ? null : (v) => setState(() => shuffleOptions = v),
           ),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             decoration: const InputDecoration(labelText: 'Integrity policy'),
             initialValue: integrityMode,
             items: const [
@@ -485,6 +519,7 @@ class _QuizState extends State<QuizPage> {
             onChanged: busy ? null : (v) => setState(() => integrityMode = v!),
           ),
           DropdownButtonFormField<int>(
+            isExpanded: true,
             decoration: const InputDecoration(labelText: 'If contact is lost'),
             initialValue: graceSeconds ?? 0,
             items: [
@@ -503,12 +538,14 @@ class _QuizState extends State<QuizPage> {
                 : (v) => setState(() => graceSeconds = v == 0 ? null : v),
           ),
           FilledButton(
-            onPressed: busy
+            onPressed: busy || participantLimit == null
                 ? null
                 : () => act(() async {
                     final room = await widget.api.createRoom(
                       widget.teacher,
                       quiz!['assessment_id'],
+                      participantLimit: participantLimit!,
+                      allowLateJoin: allowLateJoin,
                       shuffleQuestions: shuffleQuestions,
                       shuffleOptions: shuffleOptions,
                       integrityMode: integrityMode,

@@ -530,3 +530,77 @@ rejected empty data) then a 73512-byte PNG after submission. No claim of
 physical handset coverage or guaranteed capture protection. Repeat on a
 physical Android handset before device sign-off. Cloud deployment untested.
 Next product phase M6-P1. M3-P3 prerequisites are now implemented.
+
+## 2026-12-26 M6 and M7 local implementation
+
+- M6-P1 DONE. Stable-ID MCQ grading at submission and existing submission
+  backfill. Partial results never receive a total.
+- M6-P2 DONE. Versioned manual marks, rubric comparison, feedback and approval.
+- M6-P3 DONE for local integration. Frozen room policies, validated criterion
+  scores, blank response handling, proposal review, override and rejection.
+- M6-P4 DONE. Sequential queue, bounded retries, progress, reviewed-only batch
+  approval. Keep the teacher page open during the queue.
+- M7-P1 DONE. Teacher roster search/sort and closed-room publication.
+- M7-P2 DONE. Token-scoped released feedback and approved class summaries.
+- M7-P3 implemented. Authenticated CSV export and question/topic analysis
+  tested. Manual Android file picker verification pending.
+
+Changed backend/app/{assessment,grading,limits,main}.py, tests/test_grading.py,
+tests/live_grading.py and migrations 0012_grading and 0013_review.
+Flutter lib/{attempt,rooms,teacher,results,core/api}.dart, test/results_test.dart
+and Android MainActivity.kt. Updated README, API_CONTRACT and DECISIONS.
+
+Verification (final exit 0)
+- docker compose --env-file backend/.env up -d --wait db after the initial
+  connection refusal. Initial database fixtures errored before Docker startup.
+- From backend with QUIZGUARD_DB=local, ../.venv/Scripts/python -m alembic
+  upgrade head and ../.venv/Scripts/python -m alembic current (0013_review).
+- ../.venv/Scripts/python -m pytest -q --tb=short (80 passed, PyMuPDF warning).
+- ../.venv/Scripts/python -m pytest -q -s tests/live_grading.py --tb=short
+  (1 passed, synthetic answer matched the reference 2/2. No accuracy claim).
+- From apps/flutter_app, flutter analyze --no-pub (initial lint fixes applied,
+  clean), flutter test --no-pub -r expanded (32 passed) and flutter build apk
+  --debug --no-pub (success).
+- git diff --check clean. README describes the manual walkthrough. No live
+  cloud migration, physical device walkthrough or browser rebuild performed.
+  Verify Android CSV save and full teacher/student handoff during M8.
+
+## 2026-12-26 M3-P3 DONE · M8-P1 DONE · M8-P2 DONE (private local demo)
+
+M3-P3 adds fixed capacity (default 40, range 1–200), optional late joining
+on the shared deadline, removal checks under the room lock, and separate
+attempt and presence information. Existing shuffle and integrity controls
+remain fixed. The group icon in room history restores the live monitor.
+
+M8-P1 rehearsed lecture ingestion through publication using fresh databases
+with fixture and live Gemini generation and grading. The two Android 11
+student sessions used a scripted teacher against the API. See the matrix in
+DEMO_RUNBOOK.md for different synthetic responses, scores and startup
+stalls. No sensitive patterns found in the tested server logs. All temporary
+test databases were removed. The local development database remains intact.
+
+M8-P2 adds narrow-screen roster coverage, clearer waiting and admission
+messages, settings validation, room recovery, sample notes and local runbook.
+Optional deployment was skipped. No public listener or cloud migration.
+
+Changed backend/app/{rooms,lobby,attempts}.py, migrations/versions/0014_late_join.py,
+tests/{test_room_settings,test_rehearsal,live_rehearsal}.py, Flutter
+lib/{core/api,quiz,rooms,results}.dart and test/{quiz_test,rooms_test}.dart.
+README, API_CONTRACT, DECISIONS, DEMO_RUNBOOK, demo-lecture and this log updated.
+
+Backend from backend (exit 0, PyMuPDF deprecation warning)
+- ../.venv/Scripts/python -m alembic upgrade head
+- ../.venv/Scripts/python -m alembic current (0014_late_join)
+- ../.venv/Scripts/python -m pytest -q tests/test_room_settings.py tests/test_rooms.py --tb=short (9 passed)
+- ../.venv/Scripts/python -m pytest -q --tb=short (82 passed)
+- ../.venv/Scripts/python -m pytest -q -s tests/live_rehearsal.py --tb=short (1 passed on both runs)
+
+Flutter from apps/flutter_app (exit 0)
+- flutter analyze --no-pub (clean)
+- flutter test --no-pub -r expanded (33 passed)
+- flutter build apk --debug --no-pub --dart-define=API_BASE_URL=http://127.0.0.1:8012 (success)
+- adb reverse tcp:8012 tcp:8018 on both isolated emulator instances for the
+  temporary rehearsal server. Use 8012 on both sides for the regular runbook.
+
+Next checks outside the local gate include physical Android privacy
+controls, file picker export, cloud operations and production hardening.

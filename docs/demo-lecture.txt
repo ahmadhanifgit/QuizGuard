@@ -1,0 +1,9 @@
+Operating systems: processes and threads
+
+A process is a running program with its own virtual address space and resources. The operating system keeps a process control block containing its identity, state and scheduling information. Separate processes normally need interprocess communication such as pipes or message queues to exchange data. Isolation helps contain faults.
+
+A thread is a schedulable execution path within a process. Threads in one process share code, heap and open files. Each thread has a private stack, program counter and registers. Switching threads in one process can avoid the address space changes required by a process switch. A browser can keep the interface responsive while a worker thread waits for I/O.
+
+A ready thread waits for processor time. A running thread executes instructions. A blocked thread waits for an event such as disk completion. On I/O completion it becomes ready. A scheduler can preempt a running thread to share CPU time.
+
+Concurrent unsynchronized updates to a shared counter can lose an increment. A mutex allows one thread at a time to enter a critical section. A deadlock can arise when two threads each hold a lock while waiting for the other. Acquiring locks in a consistent global order prevents circular wait.

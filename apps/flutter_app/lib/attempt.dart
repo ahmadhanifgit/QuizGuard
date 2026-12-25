@@ -1,3 +1,5 @@
+import 'results.dart';
+
 import 'dart:async';
 import 'dart:math';
 
@@ -359,6 +361,15 @@ class _AttemptState extends State<AttemptPage> with WidgetsBindingObserver {
             ),
             Text(r['submit_reason'].toString().replaceAll('_', ' ')),
             Text(DateTime.parse(r['submitted_at']).toLocal().toString()),
+            FilledButton(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => Reports(widget.api, widget.user),
+                ),
+              ),
+              child: const Text('My result'),
+            ),
             SelectableText("Receipt · ${r['attempt_id']}"),
             if (pending > 0)
               const Text(

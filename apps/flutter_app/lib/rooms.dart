@@ -1,3 +1,5 @@
+import 'results.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -284,9 +286,7 @@ class _RoomState extends State<RoomPage> {
       issue = null;
     } on ApiFailure catch (e) {
       retry = e != ApiFailure.denied;
-      issue = retry
-          ? 'Connection interrupted. Retrying…'
-          : 'Room access denied.';
+      issue = retry ? 'Connection interrupted. Retrying…' : 'Room access ended. Return to Student Mode if you need to join again.';
     } on QuizIssue catch (e) {
       issue = e.message;
     } finally {
@@ -396,7 +396,21 @@ class _RoomState extends State<RoomPage> {
             "${room['minutes']} minutes · ${room['participant_limit']} seats",
             style: text.titleMedium,
           ),
-          const SizedBox(height: 24),
+          if (teacher)
+            Text(
+              [
+                room['allow_late_join'] == true
+                    ? 'Late joining enabled'
+                    : 'Entry closes at start',
+                if (room['shuffle_questions'] == true) 'Questions shuffled',
+                if (room['shuffle_options'] == true) 'Options shuffled',
+              ].join(' · '),
+            ),
+          if (active && !teacher && room['allow_late_join'] == true)
+            const Text(
+              'Everyone shares the same deadline. Joining late gives you less time.',
+            ),
+          const SizedBox(height: 16),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(20),
@@ -404,6 +418,10 @@ class _RoomState extends State<RoomPage> {
                 children: [
                   Chip(label: Text(room['state'])),
                   if (waiting || active) policy(teacher),
+                  if (active && teacher)
+                    Text(
+                      "${roster.where((p) => p['attempt_status'] == 'IN_PROGRESS').length} in progress · ${roster.where((p) => p['status'] == 'SUBMITTED').length} submitted · ${roster.where((p) => p['status'] == 'DISCONNECTED').length} disconnected",
+                    ),
                   if (issue != null)
                     Text(
                       issue!,
@@ -411,7 +429,10 @@ class _RoomState extends State<RoomPage> {
                         color: Theme.of(context).colorScheme.error,
                       ),
                     ),
-                  if (waiting && teacher && code != null) ...[
+                  if ((waiting ||
+                          (active && room['allow_late_join'] == true)) &&
+                      teacher &&
+                      code != null) ...[
                     const Text('Share this code with students'),
                     SelectableText(code, style: text.headlineLarge),
                     OutlinedButton.icon(
@@ -458,29 +479,58 @@ class _RoomState extends State<RoomPage> {
               ),
             ),
           ),
+          if (teacher || (!active && !waiting))
+            OutlinedButton(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => Reports(
+                    widget.api,
+                    widget.credential,
+                    roomId: teacher ? room['room_id'] : null,
+                  ),
+                ),
+              ),
+              child: Text(teacher ? 'Grading & results' : 'My result'),
+            ),
           if (teacher) ...[
             Text(
               "Participants (${roster.length}/${room['participant_limit']})",
               style: text.titleLarge,
             ),
+            if (roster.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: Text('No participants have joined.'),
+              ),
             for (final p in roster)
-              ListTile(
-                onTap: () => review(p),
-                title: Text(p['name']),
-                subtitle: Text(
-                  "Roll ${p['roll']} · ${p['incidents']?.length ?? 0} events\n${p['submit_reason'] ?? 'Review signals'}",
-                ),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(p['status']),
-                    if (waiting)
-                      IconButton(
-                        tooltip: 'Resolve registration conflict',
-                        onPressed: sending ? null : () => resolveConflict(p),
-                        icon: const Icon(Icons.person_remove_outlined),
-                      ),
-                  ],
+              Card(
+                child: ListTile(
+                  onTap: () => review(p),
+                  title: Text(p['name']),
+                  subtitle: Text(
+                    [
+                      "Roll ${p['roll']} · ${p['incidents']?.length ?? 0} events",
+                      if (p['status'] == 'DISCONNECTED') 'Disconnected',
+                      if (p['submit_reason'] != null)
+                        "Submitted · ${p['submit_reason']}"
+                      else if (p['attempt_status'] == 'IN_PROGRESS')
+                        'Answering'
+                      else if (waiting)
+                        'Joined'
+                      else
+                        'Not started',
+                      if (p['last_seen_at'] != null)
+                        "Last seen ${localTime(p['last_seen_at'])}",
+                    ].join('\n'),
+                  ),
+                  trailing: waiting
+                      ? IconButton(
+                          tooltip: 'Remove before start',
+                          onPressed: sending ? null : () => resolveConflict(p),
+                          icon: const Icon(Icons.person_remove_outlined),
+                        )
+                      : const Icon(Icons.chevron_right),
                 ),
               ),
           ],

@@ -30,7 +30,7 @@ class Topics(Strict):
     topics: list[str]
 
 
-def provider(task, config, sources, slots, schema, *, analysis=False):
+def provider(task, config, sources, slots, schema, *, analysis=False, grading=False):
     key = os.getenv("GEMINI_API_KEY")
     if not key:
         raise Issue("Server missing Gemini key.")
@@ -41,6 +41,8 @@ def provider(task, config, sources, slots, schema, *, analysis=False):
            "Design a grounded quiz. Follow the supplied slots exactly in order. ")
         + task
     )
+    if grading:
+        instruction = task
     data = {"Teacher": config, "Lecture": sources, "Slots": slots}
     try:
         r = httpx.post(

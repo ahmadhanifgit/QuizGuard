@@ -1,19 +1,48 @@
 # QuizGuard AI
 
-Local university demo through M5. Teacher Mode opens an anonymous workspace. Student Mode supports timed attempts. Use synthetic data only.
+Private university demo. Teacher Mode opens an anonymous workspace. Student Mode supports timed attempts. Use synthetic data only. See the [M8 demo runbook](docs/DEMO_RUNBOOK.md) for the two-student rehearsal, setup, verification and reset.
 
 ### Try a timed quiz
 
-Apply Alembic migrations through `0011_integrity` before starting the API.
+Apply Alembic migrations through `0014_late_join` before starting the API.
 Finalize an assessment, choose whether to shuffle questions or MCQ options,
-then create a room. Join from Student Mode before the teacher presses Start.
+then choose the participant limit (1–200, default 40) and late entry setting.
+Join from Student Mode before the teacher presses Start unless late entry is
+enabled. Late arrivals share the original deadline. To return to a waiting or
+active room use the group icon under **Grading & results**.
 Read the instructions and choose **Start or resume quiz**. Answer, flag a
 question, jump between questions and wait for **Saved**. Reopen Student Mode
 on the same device, enter the same code and identity (same account in cloud
 mode), then select **Resume on this device**. Only server-saved changes
 survive an app restart. Use a private device, as local demo identities are
 self-reported. Submit and confirm to see the receipt. Teacher end and
-deadline expiry also submit active attempts. Scores are reserved for M6.
+deadline expiry also submit active attempts. The receipt links to **My result**.
+
+### Grade and publish
+
+1. Open **Teacher Mode → Grading & results** and select a room. Submitted
+   attempts receive MCQ marks automatically. A dash means a score is pending.
+2. Open **Review grades** to compare answers with the frozen model and rubric.
+   Save each written mark (up to two decimals) and any feedback.
+3. For AI assistance, select a room policy and confirm its rubric interpretation.
+   Select up to ten incomplete submissions and choose **Grade selected**.
+   Use synthetic answers only. Each pass processes blanks and up to four
+   nonblank answers per student. The queue automatically continues for up to
+   eight passes per student. Keep the results page open until it finishes.
+   Failed items stay pending. Review evidence and flags, then accept through
+   approval, override with a manual mark or reject a suggestion.
+4. Save overall feedback. Approve a completed submission individually or mark
+   it reviewed and approve reviewed submissions together. Approval locks grades.
+5. End the room. Confirm **Publish result** or **Publish all approved**.
+   From Student Mode, reopen the room with the saved session and use **My result**.
+   Refresh to see the published score and feedback. Keys are never released.
+6. Class statistics and the topic chart use approved scores, including published
+   results. Export private CSV includes the entire roster, even when filtered.
+   Save it only to a location authorized for student records.
+
+The API uses the existing server-only Gemini configuration. The optional
+`python -m pytest -q -s tests/live_grading.py` check from backend sends one
+synthetic physics response and rubric to the configured model.
 
 ## Start FastAPI
 

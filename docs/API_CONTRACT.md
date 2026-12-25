@@ -165,6 +165,21 @@ issues can include a top-level issues array of safe messages.
   room_unavailable, duplicate or full 409 duplicate_roll or room_full,
   and excessive join attempts 429 rate_limited.
 
+## M3-P3 room settings and monitoring
+
+POST /api/v1/rooms accepts participant_limit (integer 1–200, default 40),
+allow_late_join (boolean, default false), shuffle_questions, shuffle_options,
+integrity_mode and grace_seconds. Settings are fixed on creation. Room
+snapshots include the settings. An active late join returns start_at,
+deadline_at, server_time, instructions and marks. The room cutoff remains
+unchanged. Duplicate registrations and the seat cap still apply. The teacher
+can remove a registration with POST /rooms/{id}/remove/{participant_id}
+under /api/v1 only while waiting. Its token becomes invalid.
+
+Teacher roster entries separate attempt_status (NOT_STARTED, IN_PROGRESS,
+SUBMITTED) from connection status. Last contact and incidents are visible
+to the teacher. The monitor omits answer content and grading keys.
+
 ## M3-P2 lobby
 
 Under /api/v1, teacher Bearer and workspace_id query are required for
@@ -237,3 +252,36 @@ Participant bearer routes under /api/v1/participant/attempt
   answer data or teacher roster are included in these responses.
 - SECURITY_POLICY denotes a background threshold. CONNECTION_POLICY denotes
   absence beyond the configured cutoff. Neither is a misconduct finding.
+
+
+### M6 and M7 grading and results
+
+Under /api/v1/teacher, all requests require a teacher bearer and workspace_id
+query. Responses use no-store. Room and attempt IDs below are UUIDs.
+
+- GET /rooms lists accessible rooms. GET /rooms/{rid}/results returns room
+  state, policy, versions, students, stats, questions and topics. Incomplete
+  totals are null. GET /rooms/{rid}/results.csv exports the entire private
+  roster as quoted CSV. Leading formula markers are escaped.
+- GET /attempts/{aid} returns a submitted attempt's grades and frozen review
+  material. PATCH /attempts/{aid}/grades/{qid} accepts version, marks up to
+  two decimals and feedback, or version and reject true for an AI proposal.
+- PATCH /attempts/{aid}/review accepts version, overall feedback and optional
+  reviewed or approve. Approval is final. POST /rooms/{rid}/approve takes
+  versions (attempt ID to reviewed version) and confirm true. A changed or
+  incomplete submission blocks the entire batch.
+- POST /rooms/{rid}/policy accepts policy (Lenient, Normal or Strict), version
+  and confirm true. Changes invalidate provisional AI grades and require a
+  fresh grading pass. Approved AI grades lock the policy.
+- POST /attempts/{aid}/ai-grade accepts operation_id UUID and policy_version.
+  Replay an operation ID to check status without charging a second pass.
+  RUNNING, MORE, FAILED and REVIEW describe the operation. A fresh ID retries
+  pending items only. The client serializes a maximum of ten attempts per batch.
+  Each pass considers up to four nonblank answers, with one malformed-output
+  retry per item. The room limit is 60 operations per rolling hour.
+- POST /rooms/{rid}/publish requires attempts (array of IDs) and confirm true.
+  Only approved submissions in the closed room may be published.
+- GET /api/v1/participant/result requires the participant bearer alone.
+  Returns PENDING or PUBLISHED with marks, maximum, percentage, feedback,
+  publication time and per-question scores and feedback. No peer data,
+  criteria evidence, model answers or keys are included.
